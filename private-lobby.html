@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="robots" content="noindex,nofollow">
+  <title>Games</title>
+  <style>
+    *{box-sizing:border-box}body{margin:0;background:#10131b;color:#edf1fa;font:16px/1.5 system-ui,sans-serif}main{max-width:1000px;margin:auto;padding:40px 24px 64px}header{display:flex;align-items:center;justify-content:space-between;gap:20px;margin-bottom:48px}header a{color:#aeb9cf;text-decoration:none}button{font:inherit;cursor:pointer;border:1px solid #40495c;border-radius:10px;background:transparent;color:#dce5f7;padding:9px 15px}h1{font-size:clamp(32px,6vw,48px);letter-spacing:-.04em;margin:0 0 8px}p{color:#aeb9cf;margin:0 0 32px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px}.game{display:block;min-height:112px;padding:22px;border:1px solid #31394b;border-radius:14px;background:#1a2030;color:inherit;text-decoration:none;transition:background .15s,transform .15s}.game:hover{background:#242e44;transform:translateY(-2px)}.game:focus-visible,button:focus-visible,a:focus-visible{outline:3px solid #a7bcff;outline-offset:4px}.game strong{display:block;font-size:19px;margin-bottom:5px}.game span{font-size:14px;color:#aeb9cf}#message{color:#ffb7b7;margin-top:20px}header div{display:flex;align-items:center;gap:18px}@media(max-width:480px){main{padding:24px 18px}header{margin-bottom:32px}header div{gap:12px}.grid{grid-template-columns:1fr}}
+  </style>
+</head>
+<body>
+  <main>
+    <header><a href="/">WAMO</a><div><a href="/">Back to tracker</a><button id="hide" type="button">Hide games</button></div></header>
+    <h1>Pick a game.</h1>
+    <p>You’re in. Choose something to play.</p>
+    <div class="grid">
+      <a class="game" href="/game/"><strong>Contact</strong><span>Words, clues, and quick thinking</span></a>
+      <a class="game" href="/decrypto/"><strong>Decrypto</strong><span>Crack the other team’s code</span></a>
+      <a class="game" href="/mafia/"><strong>Mafia</strong><span>Find out who you can trust</span></a>
+      <a class="game" href="/medium/"><strong>Medium</strong><span>Get on the same wavelength</span></a>
+      <a class="game" href="/categories/"><strong>Categories</strong><span>A letter, a category, a race</span></a>
+      <a class="game" href="/sketch-party/"><strong>Sketch Party</strong><span>Draw it. Guess it.</span></a>
+      <a class="game" href="/wavelength/"><strong>Wavelength</strong><span>Read your friends’ minds</span></a>
+      <a class="game" href="/botc/"><strong>Blood on the Clocktower</strong><span>Secrets around the table</span></a>
+      <a class="game" href="/wardmoor/"><strong>Wardmoor</strong><span>Enter the world</span></a>
+      <a class="game" href="/eldyn/"><strong>Eldyn</strong><span>Jump into an adventure</span></a>
+      <a class="game" href="/cookieclicker/"><strong>Cookie Clicker</strong><span>Just one more cookie</span></a>
+      <a class="game" href="/hollowknight/"><strong>Hollow Knight</strong><span>Explore Hallownest</span></a>
+    </div>
+    <p id="message" role="status"></p>
+  </main>
+  <script>
+    document.getElementById('hide').onclick = async () => {
+      const button = document.getElementById('hide');
+      button.disabled = true;
+      try {
+        const response = await fetch('/auth/logout', { method: 'POST', credentials: 'same-origin' });
+        if (!response.ok) throw new Error();
+        try {
+          if ('caches' in window) await Promise.all((await caches.keys()).map(key => caches.delete(key)));
+          if ('serviceWorker' in navigator) await Promise.all((await navigator.serviceWorker.getRegistrations()).map(registration => registration.unregister()));
+        } catch {}
+        location.replace('/');
+      } catch { document.getElementById('message').textContent = 'Could not hide games. Please try again.'; button.disabled = false; }
+    };
+    window.addEventListener('pageshow', async () => {
+      try { if ((await fetch('/auth/session', { cache: 'no-store' })).ok) return; } catch {}
+      location.replace('/');
+    });
+  </script>
+</body>
+</html>

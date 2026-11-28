@@ -35,7 +35,6 @@
     "test:medium": "node --test medium/*.test.mjs",
     "dev:interstellar": "node interstellar/server.mjs",
     "test:interstellar": "node --test interstellar/*.test.mjs",
-    "access": "node scripts/private-access.mjs",
     "test:access": "node --test tests/private-access.test.mjs"
   },
   "dependencies": {

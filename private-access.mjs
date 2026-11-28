@@ -1,7 +1,7 @@
 import { randomBytes, createHash, timingSafeEqual } from 'node:crypto';
 import { posix } from 'node:path';
 
-export const privateRoots = ['game', 'decrypto', 'mafia', 'wardmoor', 'eldyn', 'medium', 'categories', 'sketch-party', 'wavelength', 'botc', 'cookieclicker', 'hollowknight', 'rb', 'vm', 'interstellar', 'rammerhead', 'ravenswood', 'private-assets'];
+export const privateRoots = ['play', 'game', 'decrypto', 'mafia', 'wardmoor', 'eldyn', 'medium', 'categories', 'sketch-party', 'wavelength', 'botc', 'cookieclicker', 'hollowknight', 'rb', 'vm', 'interstellar', 'rammerhead', 'ravenswood', 'private-assets'];
 export const notFoundBody = '<!doctype html><html lang="en"><title>Page not found</title><h1>Page not found</h1></html>';
 export function notFound(_req, res) {
   res.writeHead(404, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
@@ -22,8 +22,8 @@ export function createPrivateAccess(pool, { secure = process.env.NODE_ENV === 'p
     const token = cookie(req);
     if (!token || !/^[a-f0-9]{64}$/.test(token)) return false;
     try {
-      const result = await pool.query(`SELECT 1 FROM private_sessions s JOIN users u ON u.id = s.user_id
-        WHERE s.token_hash = $1 AND s.expires_at > NOW() AND u.private_access = TRUE AND u.role <> 'guest'`, [hash(token)]);
+      const result = await pool.query(`SELECT 1 FROM browser_sessions
+        WHERE token_hash = $1 AND expires_at > NOW()`, [hash(token)]);
       return result.rowCount === 1;
     } catch { return false; }
   }
@@ -32,16 +32,29 @@ export function createPrivateAccess(pool, { secure = process.env.NODE_ENV === 'p
   }
   async function logout(req, res) {
     const token = cookie(req);
-    if (token) await pool.query('DELETE FROM private_sessions WHERE token_hash = $1', [hash(token)]);
+    if (token) await pool.query('DELETE FROM browser_sessions WHERE token_hash = $1', [hash(token)]);
     setCookie(res, '', 0);
     await sweep();
   }
-  async function issue(req, res, user) {
+  async function issue(req, res) {
     await logout(req, res);
-    if (!user.private_access || user.role === 'guest') return;
     const token = randomBytes(32).toString('hex');
-    await pool.query("INSERT INTO private_sessions (token_hash, user_id, expires_at) VALUES ($1, $2, NOW() + INTERVAL '4 hours')", [hash(token), user.id]);
-    setCookie(res, token, 4 * 60 * 60);
+    await pool.query("INSERT INTO browser_sessions (token_hash, expires_at) VALUES ($1, NOW() + INTERVAL '365 days')", [hash(token)]);
+    setCookie(res, token, 365 * 24 * 60 * 60);
+  }
+  async function unlock(req, res) {
+    // This is a discoverable entrance, not account authorization. Knowing the
+    // gesture (or inspecting its request) is enough; no password is required.
+    if (req.headers['x-wamo-entry'] !== 'five-clicks' || req.headers['sec-fetch-site'] === 'cross-site') return notFound(req, res);
+    try {
+      res.setHeader('Cache-Control', 'no-store');
+      if (await allowed(req)) {
+        const token = cookie(req);
+        await pool.query("UPDATE browser_sessions SET expires_at = NOW() + INTERVAL '365 days' WHERE token_hash = $1", [hash(token)]);
+        setCookie(res, token, 365 * 24 * 60 * 60);
+      } else await issue(req, res);
+      res.json({ location: '/play/' });
+    } catch { res.status(503).json({ error: 'Could not open. Please try again.' }); }
   }
   function track(req, connection) {
     const entry = { req, connection };
@@ -86,5 +99,5 @@ export function createPrivateAccess(pool, { secure = process.env.NODE_ENV === 'p
     });
     server.once('close', () => clearInterval(timer));
   }
-  return { middleware, allowed, issue, logout, protectUpgrades, close: () => clearInterval(timer) };
+  return { middleware, allowed, unlock, logout, protectUpgrades, close: () => clearInterval(timer) };
 }

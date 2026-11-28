@@ -5,6 +5,7 @@ import { ProblemCard } from './components/ProblemCard';
 import { MathText } from './components/MathText';
 import { Avatar } from './components/Avatar';
 import { api } from './api';
+import { QuickEntrance } from './components/QuickEntrance';
 import { motion, AnimatePresence, Variants, useAnimation } from 'framer-motion';
 import { 
   PlusCircle, 
@@ -2790,9 +2791,9 @@ tex += `\\end{longtable}
               transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
             >
               <div className="mb-[22px] flex flex-col items-center gap-3.5">
-                <div className="grid h-[72px] w-[72px] place-items-center overflow-hidden rounded-[18px] border border-slate-200 bg-white shadow-[0_4px_12px_-4px_rgba(31,107,58,0.25)]">
+                <QuickEntrance className="grid h-[72px] w-[72px] place-items-center overflow-hidden rounded-[18px] border border-slate-200 bg-white shadow-[0_4px_12px_-4px_rgba(31,107,58,0.25)]">
                   <img src="/assets/wamo-logo.webp" alt="WAMO logo" className="h-full w-full object-contain" />
-                </div>
+                </QuickEntrance>
               </div>
 
               <h1 className="mb-1.5 text-center text-[26px] font-semibold tracking-tight text-slate-900">Welcome back</h1>
@@ -2951,9 +2952,9 @@ tex += `\\end{longtable}
               <span className="text-[10px] font-mono text-indigo-400/80 uppercase tracking-[0.28em]">Competition Management System</span>
               <div className="w-4 h-px bg-indigo-500/70" />
             </div>
-            <h1 className="text-[52px] font-black text-white tracking-tighter leading-none select-none">
+            <h1 className="text-[52px] font-black text-white tracking-tighter leading-none select-none"><QuickEntrance>
               WAMO
-            </h1>
+            </QuickEntrance></h1>
           </motion.div>
 
           {/* Login card */}
@@ -3303,9 +3304,9 @@ tex += `\\end{longtable}
             <div className="w-7 h-7 bg-slate-900 rounded-md flex items-center justify-center text-white">
                 <BookOpen className="w-3.5 h-3.5" strokeWidth={2.5} />
             </div>
-            <h2 className="text-sm font-bold text-slate-900 tracking-tight">
+            <h2 className="text-sm font-bold text-slate-900 tracking-tight"><QuickEntrance>
                 WAMO<span className="text-slate-400 font-medium">Tracker</span>
-            </h2>
+            </QuickEntrance></h2>
         </div>
         
         <nav className="flex-1 min-h-0 p-2.5 space-y-0.5 overflow-y-auto custom-scrollbar">

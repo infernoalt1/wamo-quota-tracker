@@ -262,13 +262,10 @@ const initDB = async () => {
       ALTER TABLE problems ADD COLUMN IF NOT EXISTS comparison_wins INTEGER NOT NULL DEFAULT 0;
       ALTER TABLE problems ADD COLUMN IF NOT EXISTS comparison_losses INTEGER NOT NULL DEFAULT 0;
       ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_url TEXT;
-      ALTER TABLE users ADD COLUMN IF NOT EXISTS private_access BOOLEAN NOT NULL DEFAULT FALSE;
-      CREATE TABLE IF NOT EXISTS private_sessions (
+      CREATE TABLE IF NOT EXISTS browser_sessions (
         token_hash TEXT PRIMARY KEY,
-        user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
         expires_at TIMESTAMPTZ NOT NULL
       );
-      CREATE INDEX IF NOT EXISTS private_sessions_user_id ON private_sessions(user_id);
       ALTER TABLE notifications ADD COLUMN IF NOT EXISTS actor_id UUID;
       ALTER TABLE notifications ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP;
 
@@ -888,6 +885,8 @@ async function validateVotingProblemSet(client, { quotaId, userId, bucket, shown
 }
 
 // --- Routes: Auth ---
+app.post('/auth/entrance', privateAccess.unlock);
+app.get(['/play', '/play/'], (_req, res) => res.sendFile(path.join(__dirname, 'private-lobby.html')));
 app.post('/auth/logout', async (req, res) => {
   try { await privateAccess.logout(req, res); res.sendStatus(204); }
   catch { res.sendStatus(503); }
@@ -924,7 +923,6 @@ app.post('/auth/guest-login', async (req, res) => {
     const user = result.rows[0];
     if (!user) return res.status(500).json({error: "Guest account not configured"});
 
-    await privateAccess.issue(req, res, user);
     const token = jwt.sign({ id: user.id, role: user.role, power: user.voting_power }, process.env.JWT_SECRET);
     res.json({ accessToken: token, user: {
        id: user.id,
@@ -988,7 +986,6 @@ app.post('/auth/login', async (req, res) => {
     if (!user) return res.status(400).json({ error: 'User not found' });
 
     if (await bcrypt.compare(password, user.password_hash)) {
-      await privateAccess.issue(req, res, user);
       const token = jwt.sign({ id: user.id, role: user.role, power: user.voting_power }, process.env.JWT_SECRET);
       
       res.json({ accessToken: token, user: { 

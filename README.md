@@ -10,27 +10,21 @@ View your app in AI Studio: https://ai.studio/apps/drive/1iZftsT3Nd-jxKPSUg3tdNS
 
 ## Run Locally
 
-### Private access
+### Quick entrance
 
-All game pages, room links, assets, APIs, and browser WebSockets now require a
-separate `users.private_access` permission. It defaults to false, including for
-administrators. Unauthorized requests receive the same HTTP 404 as missing URLs.
-The tracker and `/compiler` remain public entry points.
+Click the WAMO logo five times in a row (or the WAMO Tracker name in the sidebar).
+The game picker opens immediately. No login, password, account approvals, or
+operator commands are needed. The browser remembers access for up to a year;
+using the entrance again renews it. Choose **Hide games** in the picker to lock
+that browser again without signing out of the tracker. Tracker sign-out also
+clears game access.
 
-After starting the server once to apply the database migration, the operator can
-grant or revoke permission using the configured database credentials:
+Unopened browsers still receive the same 404 for game pages, assets, APIs, and
+WebSockets as for missing URLs. This is a hidden entrance, not a security boundary
+against someone who inspects the frontend or learns the method.
 
-```sh
-npm run access -- grant person@example.com
-npm run access -- revoke person@example.com
-```
-
-An approved person signs in through the normal tracker login, then opens their
-privately shared game URL. Sign in again after four hours. Revocation invalidates
-sessions immediately; active streams and sockets are checked every two seconds.
-This permission is deliberately absent from public registration and user APIs.
-The home desktop agent keeps its separate bearer-token authentication; browser
-viewers additionally need account permission.
+The server creates its browser-session table automatically on startup. Previous
+account-permission tables, if already installed, are left untouched and unused.
 
 Build with `npm run build`, then run `npm start`. Set `NODE_ENV=production` and
 serve over HTTPS so session cookies use Secure, HttpOnly, SameSite=Strict, and the
