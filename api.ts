@@ -7,8 +7,7 @@ const USE_MOCK_BACKEND = false;
 // Prefer an explicit API URL when the frontend and backend are deployed separately.
 // Otherwise, keep the existing local-dev and same-origin production behavior.
 const configuredApiUrl = import.meta.env.VITE_API_URL?.trim().replace(/\/+$/, '');
-const isLocalDev = ['localhost', '127.0.0.1'].includes(window.location.hostname) && window.location.port === '5173';
-const API_BASE_URL = configuredApiUrl || (isLocalDev ? 'http://localhost:3000' : '');
+const API_BASE_URL = configuredApiUrl || '';
 
 const ROUND_TARGET_CACHE_KEY = 'probfair_round_target_sizes';
 
@@ -84,6 +83,7 @@ export const api = {
     
     const res = await fetch(`${API_BASE_URL}/auth/login`, {
       method: 'POST',
+      credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email: loginIdOrEmail, password })
     });
@@ -100,6 +100,7 @@ export const api = {
     
     const res = await fetch(`${API_BASE_URL}/auth/guest-login`, {
       method: 'POST',
+      credentials: 'include',
       headers: { 'Content-Type': 'application/json' }
     });
     if (!res.ok) throw new Error('Guest login failed');
@@ -124,7 +125,14 @@ export const api = {
       return res.json();
   },
 
-  logout: () => {
+  logout: async () => {
+    const res = await fetch(API_BASE_URL + '/auth/logout', { method: 'POST', credentials: 'include' });
+    if (!res.ok) throw new Error('Sign out failed. Please retry.');
+    // Discard downloaded content on sign out, retaining IndexedDB/local saves.
+    try {
+      if ('caches' in window) await Promise.all((await caches.keys()).map(key => caches.delete(key)));
+      if ('serviceWorker' in navigator) await Promise.all((await navigator.serviceWorker.getRegistrations()).map(registration => registration.unregister()));
+    } catch { /* Browser storage restrictions must not prevent sign out. */ }
     localStorage.removeItem('token');
     localStorage.removeItem('mock_user_id');
   },

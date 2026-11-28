@@ -15,7 +15,7 @@
     "dev:eldyn": "node eldyn/server.mjs",
     "test:eldyn": "node --test eldyn/*.test.mjs",
     "test:botc": "node --test ravenswood/tests/engine.test.mjs",
-    "build": "vite build",
+    "build": "vite build && vite build --config vite.private.config.mjs",
     "prebuild": "node scripts/prepare-vm.mjs && node scripts/hollowknight-manifest.mjs",
     "predev": "node scripts/prepare-vm.mjs",
     "prepare:vm": "node scripts/prepare-vm.mjs",
@@ -30,11 +30,13 @@
     "preview": "vite preview",
     "start": "node server.js",
     "start:server": "node server.js",
-    "dev:full": "concurrently \"npm run start:server\" \"npm run dev:decrypto\" \"npm run dev:medium\" \"npm run dev:interstellar\" \"npm run dev\"",
+    "dev:full": "concurrently \"npm run start:server\" \"npm run dev\"",
     "dev:medium": "node medium/server.mjs",
     "test:medium": "node --test medium/*.test.mjs",
     "dev:interstellar": "node interstellar/server.mjs",
-    "test:interstellar": "node --test interstellar/*.test.mjs"
+    "test:interstellar": "node --test interstellar/*.test.mjs",
+    "access": "node scripts/private-access.mjs",
+    "test:access": "node --test tests/private-access.test.mjs"
   },
   "dependencies": {
     "@mercuryworkshop/bare-mux": "2.1.9",

@@ -797,8 +797,8 @@ export default function App() {
     }
   };
 
-  const handleLogout = () => {
-    api.logout();
+  const handleLogout = async () => {
+    try { await api.logout(); } catch { window.alert('Sign out failed. Please retry.'); return; }
     setCurrentUser(null);
     setView('dashboard');
     setTitle('');

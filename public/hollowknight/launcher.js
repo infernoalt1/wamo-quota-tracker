@@ -26,7 +26,7 @@ async function refresh() {
   $('progress').value = installed.bytes / total * 100;
   $('amount').textContent = `${format(installed.bytes)} / ${format(total)}`;
   $('speed').textContent = `${installed.present.length} / ${manifest.assets.length} files`;
-  $('cache-state').textContent = installed.complete ? 'Ready offline' : installed.bytes ? 'Partial download' : 'Not installed';
+  $('cache-state').textContent = installed.complete ? 'Downloaded' : installed.bytes ? 'Partial download' : 'Not installed';
   $('primary').textContent = installed.complete ? 'PLAY HOLLOW KNIGHT  →' : installed.bytes ? 'RESUME DOWNLOAD  ↓' : 'DOWNLOAD & PREPARE  ↓';
   $('primary').disabled = false;
   $('clear').disabled = installed.present.length === 0;
@@ -167,6 +167,8 @@ $('exit').onclick = async () => {
 };
 async function init() {
   try {
+    const access = await fetch('/auth/session', { credentials: 'same-origin', cache: 'no-store' });
+    if (!access.ok) { location.replace('/page-not-found'); return; }
     if (!window.isSecureContext || !('serviceWorker' in navigator) || !('caches' in window)) throw new Error('Caching requires HTTPS (or localhost) and a browser with service workers. Open this site over HTTPS.');
     const alreadyControlled = !!navigator.serviceWorker.controller;
     navigator.serviceWorker.addEventListener('controllerchange', () => { if (alreadyControlled && !busy && !unity) location.reload(); });
@@ -178,3 +180,12 @@ async function init() {
   } catch (error) { status('Launcher unavailable', error.message, 'SETUP REQUIRED'); $('primary').textContent = 'RELOAD TO RETRY'; $('primary').disabled = false; $('primary').onclick = () => location.reload(); }
 }
 init();
+
+setInterval(async () => {
+  try {
+    const response = await fetch('/auth/session', { credentials: 'same-origin', cache: 'no-store' });
+    if (response.ok) return;
+  } catch {}
+  await unity?.Quit();
+  location.replace('/page-not-found');
+}, 10000);

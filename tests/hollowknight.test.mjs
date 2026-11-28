@@ -78,31 +78,36 @@ test('manifest covers every bundled asset and keeps launcher updates separate', 
   assert.equal(manifest.version, shellHash.digest('hex').slice(0, 16), 'regenerate manifest after editing launcher');
 });
 
-test('service worker serves cached game assets, ranged movies, and offline navigation within its scope', async () => {
-  const asset = fixture('StreamingAssets/test.mp4', 'movie-data');
-  const manifest = { version: 'shell', assetVersion: 'game', assets: [asset] };
-  const assets = new MemoryCache();
-  const shell = new MemoryCache();
-  await assets.put(assetUrl(asset.path), new Response('movie-data', { headers: { 'Content-Type': 'video/mp4' } }));
-  await shell.put(assetUrl('index.html'), new Response('offline launcher'));
+test('service worker requires online permission before reading private caches', async () => {
   const handlers = {};
+  let authorized = true, offline = false, reads = 0;
+  const deleted = [];
   const context = {
-    HK_MANIFEST: manifest, assetCacheName, assetUrl, CACHE_PREFIX, rangeResponse, URL, Request,
-    caches: { open: async name => name.includes('assets-') ? assets : shell },
+    URL, Request, Response,
+    caches: {
+      keys: async () => ['wamo-hollowknight-assets-test', 'unrelated'],
+      delete: async key => deleted.push(key),
+      open: async () => ({ match: async () => { reads++; return new Response('cached engine'); } })
+    },
     self: { location: { origin: 'https://localhost' }, addEventListener: (name, handler) => handlers[name] = handler },
-    fetch: () => { throw new Error('Unexpected network access'); },
+    fetch: async url => {
+      if (offline) throw new Error('Offline');
+      if (url === '/auth/session') return new Response(null, { status: authorized ? 204 : 404 });
+      return new Response('fresh page');
+    }
   };
-  vm.runInNewContext(fs.readFileSync('public/hollowknight/sw.js', 'utf8').replace(/^import .*;\r?\n/gm, ''), context);
-  async function dispatch(request) {
-    let response;
-    handlers.fetch({ request, respondWith: value => response = value });
-    return response;
-  }
-  assert.equal(await (await dispatch(new Request(assetUrl(asset.path)))).text(), 'movie-data');
-  const range = await dispatch(new Request(assetUrl(asset.path), { headers: { Range: 'bytes=0-4' } }));
-  assert.equal(range.status, 206);
-  assert.equal(await range.text(), 'movie');
-  assert.equal(await (await dispatch({ method: 'GET', url: assetUrl(''), mode: 'navigate' })).text(), 'offline launcher');
+  vm.runInNewContext(fs.readFileSync('public/hollowknight/sw.js', 'utf8'), context);
+  const dispatch = request => { let response; handlers.fetch({ request, respondWith: value => response = value }); return response; };
+  const request = new Request('https://localhost/hollowknight/Build/test.data');
+  assert.equal(await (await dispatch(request)).text(), 'cached engine');
+  assert.equal(await (await dispatch(new Request('https://localhost/hollowknight/'))).text(), 'fresh page');
+  authorized = false;
+  assert.equal((await dispatch(request)).status, 404);
+  assert.equal(reads, 1);
+  assert.deepEqual(deleted, ['wamo-hollowknight-assets-test']);
+  offline = true;
+  assert.equal((await dispatch(request)).status, 404);
+  assert.equal(reads, 1);
   assert.equal(await dispatch(new Request('https://localhost/compiler')), undefined);
 });
 
@@ -134,6 +139,7 @@ test('launcher downloads, becomes ready, and reopens ready without downloading a
     w.assetCacheName = assetCacheName;
     w.inspectCache = inspectCache;
     w.downloadAsset = (target, asset, signal, progress) => downloadAsset(target, asset, signal, progress, async () => { downloads++; return new Response(contents.get(asset.path)); });
+    w.fetch = async () => new Response(null, { status: 204 });
     w.URL.createObjectURL = () => 'blob:test';
     w.URL.revokeObjectURL = () => {};
     w.HTMLCanvasElement.prototype.getContext = () => ({ getExtension: () => null });

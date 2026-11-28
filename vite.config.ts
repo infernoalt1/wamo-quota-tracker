@@ -1,33 +1,39 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
-import { wavelengthApi } from './wavelength/server.mjs';
-import { botcApi } from './ravenswood/server.mjs';
 
+const privateNames = 'game|decrypto|mafia|wardmoor|eldyn|medium|categories|sketch-party|wavelength|botc|cookieclicker|hollowknight|rb|vm|interstellar|rammerhead|ravenswood|private-assets|remote-desktop';
+// Block source/public aliases before Vite's Windows filesystem can resolve them.
+const privateSegment = new RegExp('(?:^|/)(?:' + privateNames + ')(?:/|$)', 'i');
+const canonicalPrivate = new RegExp('^/(?:' + privateNames + ')(?:/|$)');
+function sourceGuard(req: { url?: string }, res: import('node:http').ServerResponse, next: () => void) {
+  try {
+    const pathname = decodeURIComponent(new URL('http://localhost' + (req.url || '/')).pathname).replace(/\\/g, '/');
+    if (privateSegment.test(pathname) && !canonicalPrivate.test(req.url || '')) {
+      res.writeHead(404, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end('<!doctype html><html lang="en"><title>Page not found</title><h1>Page not found</h1></html>');
+      return;
+    }
+  } catch { res.writeHead(404); res.end(); return; }
+  next();
+}
+
+// Private content is served exclusively by the authenticated Node server.
 export default defineConfig({
   plugins: [react(), {
-    name: 'standalone-game-routes',
-    configureServer(server) {
-      server.middlewares.use('/wavelength/api', wavelengthApi());
-      server.middlewares.use('/botc/api/game', botcApi());
-      server.middlewares.use((req, res, next) => {
-        const url = new URL(req.url || '/', 'http://localhost');
-        const game = ['botc', 'cookieclicker', 'hollowknight', 'rb', 'vm', 'wavelength'].find(name => url.pathname === '/' + name || url.pathname === '/' + name + '/');
-        if (game && url.pathname === '/' + game) {
-          res.writeHead(308, { Location: '/' + game + '/' + url.search });
-          res.end();
-          return;
-        }
-        if (game) req.url = '/' + game + '/index.html' + url.search;
-        next();
-      });
-    },
+    name: 'private-source-boundary',
+    configureServer(server) { server.middlewares.use(sourceGuard); },
+    configurePreviewServer(server) { server.middlewares.use(sourceGuard); }
   }],
-  server: { proxy: { '/interstellar': { target: 'http://127.0.0.1:3005', ws: true }, '/medium': { target: 'http://127.0.0.1:3003', ws: true }, '/api/vm': { target: 'http://127.0.0.1:3001', ws: true }, '/decrypto': { target: 'http://127.0.0.1:3002', ws: true }, '/mafia': { target: 'http://127.0.0.1:3006', ws: true }, '/wardmoor': { target: 'http://127.0.0.1:3007', ws: true }, '/eldyn': { target: 'http://127.0.0.1:3008', ws: true } } },
-  // ravenswood/ keeps its own node_modules locally; always bundle the root copies that production installs.
+  server: {
+    host: '127.0.0.1',
+    proxy: {
+      '^/(?:auth|api|game|decrypto|mafia|wardmoor|eldyn|medium|categories|sketch-party|wavelength|botc|cookieclicker|hollowknight|rb|vm|interstellar|rammerhead|private-assets)(?:/|$)': {
+        target: 'http://127.0.0.1:3000', ws: true
+      }
+    },
+    fs: { deny: ['.env', '.env.*', '**/.git/**', '**/game/**', '**/decrypto/**', '**/mafia/**', '**/wardmoor/**', '**/eldyn/**', '**/medium/**', '**/categories/**', '**/sketch-party/**', '**/wavelength/**', '**/botc/**', '**/cookieclicker/**', '**/hollowknight/**', '**/rb/**', '**/vm/**', '**/interstellar/**', '**/rammerhead/**', '**/ravenswood/**', '**/dist/**', '**/remote-desktop/**'] }
+  },
+  preview: { host: '127.0.0.1' },
   resolve: { dedupe: ['react', 'react-dom', 'lucide-react'] },
-  build: {
-    outDir: 'dist',
-    emptyOutDir: true,
-    rollupOptions: { input: { main: 'index.html', botc: 'botc/index.html' } }
-  }
+  build: { outDir: 'dist', emptyOutDir: true, sourcemap: false, manifest: true }
 });

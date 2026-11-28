@@ -1,5 +1,5 @@
 globalThis.HK_MANIFEST = {
-  "version": "b1470c48f031618b",
+  "version": "cf232cad6c79db09",
   "assetVersion": "026a5b0c875fd890",
   "assets": [
     {

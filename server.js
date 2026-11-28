@@ -1,10 +1,12 @@
 
 import express from 'express';
+import { createPrivateAccess, notFound } from './private-access.mjs';
 import cors from 'cors';
 import pg from 'pg';
 import bcrypt from 'bcrypt';
 import jwt from 'jsonwebtoken';
 import path from 'path';
+import fs from 'node:fs';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
 import http from 'http';
@@ -32,6 +34,20 @@ const __dirname = path.dirname(__filename);
 const app = express();
 const server = http.createServer(app);
 const PORT = process.env.PORT || 3000;
+
+const pool = new Pool({
+  connectionString: process.env.DATABASE_URL,
+  ssl: process.env.NODE_ENV === 'production' ? { rejectUnauthorized: false } : false
+});
+const privateAccess = createPrivateAccess(pool);
+// Browser-only update path for previously installed offline workers. This script
+// contains no game assets and requires online authorization before cache reads.
+app.get('/hollowknight/sw.js', (req, res, next) => {
+  if (req.headers['service-worker'] !== 'script') return next();
+  res.setHeader('Cache-Control', 'no-store');
+  res.sendFile(path.join(__dirname, 'public/hollowknight/sw.js'));
+});
+app.use(privateAccess.middleware);
 
 // Middleware
 setupInterstellar(app, server);
@@ -62,13 +78,22 @@ app.use('/categories', (req, res) => {
 app.use(express.json({ limit: '50mb' })); // Increased limit for bulk uploads
 
 // Serve static files from the React build directory (dist)
-app.use(express.static(path.join(__dirname, 'dist')));
-
-// Database Connection
-const pool = new Pool({
-  connectionString: process.env.DATABASE_URL,
-  ssl: process.env.NODE_ENV === 'production' ? { rejectUnauthorized: false } : false
+// Only the current public build may be served, even if a deploy retains old chunks.
+const publicAssets = new Set(['/assets/bg-math.mp4', '/assets/wamo-logo.webp']);
+try {
+  const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, 'dist/.vite/manifest.json'), 'utf8'));
+  for (const entry of Object.values(manifest)) {
+    for (const file of [entry.file, ...(entry.css || []), ...(entry.assets || [])]) publicAssets.add('/' + file);
+  }
+} catch { console.warn('Public build manifest unavailable. Run npm run build before serving production assets.'); }
+app.use((req, res, next) => {
+  let pathname;
+  try { pathname = path.posix.normalize(decodeURIComponent(new URL('http://localhost' + req.url).pathname).replaceAll('\\', '/')); }
+  catch { return notFound(req, res); }
+  if (pathname.toLowerCase().startsWith('/assets/') && !publicAssets.has(pathname)) return notFound(req, res);
+  next();
 });
+app.use(express.static(path.join(__dirname, 'dist')));
 
 // --- DB Initialization & Seeding ---
 const initDB = async () => {
@@ -237,6 +262,13 @@ const initDB = async () => {
       ALTER TABLE problems ADD COLUMN IF NOT EXISTS comparison_wins INTEGER NOT NULL DEFAULT 0;
       ALTER TABLE problems ADD COLUMN IF NOT EXISTS comparison_losses INTEGER NOT NULL DEFAULT 0;
       ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_url TEXT;
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS private_access BOOLEAN NOT NULL DEFAULT FALSE;
+      CREATE TABLE IF NOT EXISTS private_sessions (
+        token_hash TEXT PRIMARY KEY,
+        user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        expires_at TIMESTAMPTZ NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS private_sessions_user_id ON private_sessions(user_id);
       ALTER TABLE notifications ADD COLUMN IF NOT EXISTS actor_id UUID;
       ALTER TABLE notifications ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP;
 
@@ -856,6 +888,15 @@ async function validateVotingProblemSet(client, { quotaId, userId, bucket, shown
 }
 
 // --- Routes: Auth ---
+app.post('/auth/logout', async (req, res) => {
+  try { await privateAccess.logout(req, res); res.sendStatus(204); }
+  catch { res.sendStatus(503); }
+});
+app.get('/auth/session', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  if (!await privateAccess.allowed(req)) return notFound(req, res);
+  res.sendStatus(204);
+});
 
 app.get('/auth/me', authenticateToken, async (req, res) => {
   try {
@@ -883,6 +924,7 @@ app.post('/auth/guest-login', async (req, res) => {
     const user = result.rows[0];
     if (!user) return res.status(500).json({error: "Guest account not configured"});
 
+    await privateAccess.issue(req, res, user);
     const token = jwt.sign({ id: user.id, role: user.role, power: user.voting_power }, process.env.JWT_SECRET);
     res.json({ accessToken: token, user: {
        id: user.id,
@@ -946,6 +988,7 @@ app.post('/auth/login', async (req, res) => {
     if (!user) return res.status(400).json({ error: 'User not found' });
 
     if (await bcrypt.compare(password, user.password_hash)) {
+      await privateAccess.issue(req, res, user);
       const token = jwt.sign({ id: user.id, role: user.role, power: user.voting_power }, process.env.JWT_SECRET);
       
       res.json({ accessToken: token, user: { 
@@ -2640,10 +2683,11 @@ app.patch('/api/notifications/:id/read', authenticateToken, async (req, res) => 
 
 setupContactGame(app, server, __dirname);
 
-// All other GET requests not handled before will return the React app
-app.get('*', (req, res) => {
+privateAccess.protectUpgrades(server);
+app.get(['/', '/compiler', '/compiler/'], (req, res) => {
   res.sendFile(path.join(__dirname, 'dist', 'index.html'));
 });
+app.use(notFound);
 
 // Initialize DB then Start Server
 initDB().then(() => {

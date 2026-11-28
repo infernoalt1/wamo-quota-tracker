@@ -10,6 +10,54 @@ View your app in AI Studio: https://ai.studio/apps/drive/1iZftsT3Nd-jxKPSUg3tdNS
 
 ## Run Locally
 
+### Private access
+
+All game pages, room links, assets, APIs, and browser WebSockets now require a
+separate `users.private_access` permission. It defaults to false, including for
+administrators. Unauthorized requests receive the same HTTP 404 as missing URLs.
+The tracker and `/compiler` remain public entry points.
+
+After starting the server once to apply the database migration, the operator can
+grant or revoke permission using the configured database credentials:
+
+```sh
+npm run access -- grant person@example.com
+npm run access -- revoke person@example.com
+```
+
+An approved person signs in through the normal tracker login, then opens their
+privately shared game URL. Sign in again after four hours. Revocation invalidates
+sessions immediately; active streams and sockets are checked every two seconds.
+This permission is deliberately absent from public registration and user APIs.
+The home desktop agent keeps its separate bearer-token authentication; browser
+viewers additionally need account permission.
+
+Build with `npm run build`, then run `npm start`. Set `NODE_ENV=production` and
+serve over HTTPS so session cookies use Secure, HttpOnly, SameSite=Strict, and the
+`__Host-` prefix. Keep frontend, authentication, and games on the same origin.
+Leave `VITE_API_URL` empty. For development, build once and run `npm run dev:full`;
+Vite proxies private routes and authentication to Node. Standalone game commands
+are unauthenticated engine-development tools and must not be exposed publicly.
+
+**Hosting requirement:** route all requests through `server.js`. Do not publish
+`dist`, `public`, repository sources, standalone servers, or Vite as a separate
+public static origin. The build separates game bundles under `/private-assets/`,
+but a static host cannot enforce account permissions. Purge any old CDN/static
+copies and retire alternate URLs when deploying. No hosting settings are changed
+by this source update.
+
+Hollow Knight now checks online permission before using cached assets. Its old
+worker has a self-contained update path (only browser service-worker update
+requests bypass the page gate) so returning installations can migrate even after
+revocation. Logout clears this origin's CacheStorage and service workers while
+preserving IndexedDB and local saves. Already downloaded files and browsers that
+never reconnect cannot be remotely erased.
+
+Run `npm run test:access` and `npm run test:hollowknight` for authorization and
+cache regression tests. The access suite uses a simulated database and real HTTP,
+WebSocket, and event-stream connections; verify with real accounts and the
+production proxy before deployment.
+
 **Prerequisites:**  Node.js
 
 
