@@ -2,7 +2,7 @@ import express from 'express';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 import { newGame, join, spectate, act, tick, seen, view } from './lib/engine.mjs';
-import { mountAccounts, defaultStore } from './lib/accounts.mjs';
+import { mountAccounts, defaultStore, refusePending } from './lib/accounts.mjs';
 import { mountLeaderboard } from './lib/leaderboard.mjs';
 import { mountShop } from './lib/shop.mjs';
 import { createBets } from './lib/bets.mjs';
@@ -53,14 +53,14 @@ export function botcApi({store=defaultStore(),awayAfter=90*1000,admins=adminKeys
   const bets=createBets({store});
   const leaderboard=mountLeaderboard(router,{store,rooms,identity,admins,clock,onRecorded:(game,status)=>bets.settle(game,status)});
   mountShop(router,{store,identity,accounts,heldFor:bets.heldFor,clock});
-  mountAdmin(router,{store,identity,admins,heldFor:bets.heldFor});
+  mountAdmin(router,{store,identity,admins,heldFor:bets.heldFor,evictAll:accounts.evictAll,dropBets:bets.drop});
   // A logged-in spectator stakes points on which team wins the game they are watching.
   router.post('/bet',async(req,res)=>{try{
     if(req.headers.origin&&new URL(req.headers.origin).host!==req.headers.host)return res.status(403).json({error:'Use the game website to bet.'});
     if(!store)return res.status(503).json({error:'Betting is not set up on this server.'});
     const session=identity(req),account=session?await store.bySession(session):null;
     if(!account)return res.status(401).json({error:'Log in to bet points.'});
-    await accounts.refuseAlt(session);
+    await accounts.refuseAlt(session);refusePending(account);
     const code=codeOf(req.body?.code),game=load(code);
     await bets.place(game,session,account,req.body?.team,req.body?.stake);
     send(req,res,game,session);

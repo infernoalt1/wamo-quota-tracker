@@ -12,11 +12,15 @@ import { adminKeys, GRANT } from '../lib/admin.mjs';
 // The same interface as the Postgres store, held in memory.
 function memoryStore(){
   const accounts=[],games=[],rows=[];
+  const out=id=>{const a=accounts.find(x=>x.id===id);return !!a?.alt||a?.approved===false;};
+  // A game counts on the boards while at least three of its accounts are real. The helpers here record games with a single
+  // account, so in memory a game also counts while all of its accounts are real.
+  const counted=game=>{const list=rows.filter(r=>r.game_id===game),good=list.filter(r=>!out(r.account)).length;return good>=Math.min(3,list.length);};
   return {
     accounts,games,rows,
     items:[],
     add(username){const a={id:crypto.randomUUID(),username,key:keyOf(username),session:crypto.randomUUID(),avatar_version:0,pictured:false,look:null};accounts.push(a);return a;},
-    async create({id,username,key,session,hash}){if(accounts.some(a=>a.key===key||a.session===session))return null;const a={id,username,key,session,password_hash:hash??'x',avatar_version:0,pictured:false,look:null};accounts.push(a);return {...a};},
+    async create({id,username,key,session,hash,approved=false}){if(accounts.some(a=>a.key===key||a.session===session))return null;const a={id,username,key,session,password_hash:hash??'x',avatar_version:0,pictured:false,look:null,approved};accounts.push(a);return {...a};},
     byKey:async key=>accounts.find(a=>a.key===key)||null,
     bySession:async session=>{const a=accounts.find(x=>x.session===session);return a?{...a}:null;},
     async setLook(id,look){const a=accounts.find(x=>x.id===id);a.look=look;return {...a};},
@@ -35,7 +39,7 @@ function memoryStore(){
     async recallChromas({items,setOf,by,per}){const out=[];for(const a of accounts){const mine=this.items.filter(i=>i.account===a.id&&items.includes(i.item)).map(i=>i.item);if(!mine.length)continue;const sets=[...new Set(mine.map(setOf))].sort();this.items=this.items.filter(i=>!(i.account===a.id&&items.includes(i.item)));const look=Object.fromEntries(Object.entries(a.look||{}).filter(([,v])=>!items.includes(v)));a.look=Object.keys(look).length?look:null;for(const set of sets)this.ledger.push({account:a.id,delta:per,kind:'recall',other:by,item:set,at:new Date()});out.push({username:a.username,sets,amount:per*sets.length});}return out.sort((x,y)=>x.username.localeCompare(y.username));},
     async grant({to,by,amount}){this.ledger.push({account:to,delta:amount,kind:'grant',other:by,at:new Date()});},
     async grants(){return this.ledger.filter(l=>l.kind==='grant').reverse().slice(0,20).map(l=>({to:accounts.find(a=>a.id===l.account).username,by:accounts.find(a=>a.id===l.other)?.username,amount:l.delta,at:l.at}));},
-    async balances(){return Promise.all(accounts.map(async a=>{const w=await this.wallet(a.id);return {id:a.id,username:a.username,alt:!!a.alt,created_at:new Date(),earned:w.earned,spent:w.spent,adjust:w.adjust,games:rows.filter(r=>r.account===a.id).length};}));},
+    async balances(){return Promise.all(accounts.map(async a=>{const w=await this.wallet(a.id);return {id:a.id,username:a.username,alt:!!a.alt,approved:a.approved!==false,created_at:new Date(),earned:w.earned,spent:w.spent,adjust:w.adjust,games:rows.filter(r=>r.account===a.id).length};}));},
     async activity(id){const name=x=>accounts.find(a=>a.id===x)?.username??null;return [
       ...rows.filter(r=>r.account===id).map(r=>({kind:'game',delta:r.points||0,item:r.initialRole,won:r.won,script:games.find(g=>g.id===r.game_id).script,at:games.find(g=>g.id===r.game_id).ended_at})),
       ...this.items.filter(i=>i.account===id&&i.price>0).map(i=>({kind:'buy',delta:-i.price,item:i.item,at:new Date(0)})),
@@ -46,7 +50,7 @@ function memoryStore(){
     async saveGame({players,...game}){if(games.some(g=>g.id===game.id))throw Error('duplicate key');games.push({...game,ended_at:new Date(Date.now()+games.length)});for(const p of players)rows.push({game_id:game.id,...p});},
     async totals(script){
       const by=new Map();
-      for(const r of rows){const g=games.find(x=>x.id===r.game_id);if(script&&g.script!==script||accounts.find(a=>a.id===r.account)?.alt)continue;const list=by.get(r.account)||[];list.push(r);by.set(r.account,list);}
+      for(const r of rows){const g=games.find(x=>x.id===r.game_id);if(script&&g.script!==script||out(r.account)||!counted(r.game_id))continue;const list=by.get(r.account)||[];list.push(r);by.set(r.account,list);}
       const n=(list,f)=>list.filter(f).length;
       return [...by].map(([id,list])=>{const a=accounts.find(x=>x.id===id);return {id,username:a.username,avatar_version:a.avatar_version,pictured:a.pictured,games:list.length,wins:n(list,r=>r.won),good_games:n(list,r=>!r.evil),good_wins:n(list,r=>!r.evil&&r.won),evil_games:n(list,r=>r.evil),evil_wins:n(list,r=>r.evil&&r.won),demon_wins:n(list,r=>r.demon&&r.won)};});
     },
@@ -54,21 +58,25 @@ function memoryStore(){
     playedRows(){return rows.map(r=>({...r,ended_at:games.find(g=>g.id===r.game_id).ended_at})).sort((a,b)=>b.ended_at-a.ended_at);},
     async weekly(from,to){
       const by=new Map();
-      for(const r of this.playedRows())if(r.ended_at>=from&&r.ended_at<to&&!accounts.find(a=>a.id===r.account)?.alt){const t=by.get(r.account)||{points:0,games:0,wins:0};t.points+=r.points||0;t.games++;t.wins+=r.won?1:0;by.set(r.account,t);}
+      for(const r of this.playedRows())if(r.ended_at>=from&&r.ended_at<to&&!out(r.account)&&counted(r.game_id)){const t=by.get(r.account)||{points:0,games:0,wins:0};t.points+=r.points||0;t.games++;t.wins+=r.won?1:0;by.set(r.account,t);}
       return [...by].map(([id,t])=>{const a=accounts.find(x=>x.id===id);return {id,username:a.username,avatar_version:a.avatar_version,pictured:a.pictured,look:a.look,...t};});
     },
-    streakOf(id){let n=0;for(const r of this.playedRows().filter(r=>r.account===id)){if(!r.won)break;n++;}return n;},
+    streakOf(id){let n=0;for(const r of this.playedRows().filter(r=>r.account===id&&counted(r.game_id))){if(!r.won)break;n++;}return n;},
     async streaksOf(ids){return new Map(ids.map(id=>[id,this.streakOf(id)]).filter(([,n])=>n));},
-    async streaks(min){return accounts.filter(a=>!a.alt).map(a=>({id:a.id,username:a.username,streak:this.streakOf(a.id)})).filter(s=>s.streak>=min);},
+    async streaks(min){return accounts.filter(a=>!out(a.id)).map(a=>({id:a.id,username:a.username,streak:this.streakOf(a.id)})).filter(s=>s.streak>=min);},
     crowns:[],
     crownAt(week){return this.crowns.find(c=>c.week.getTime()===week.getTime());},
-    async hall(){return this.crowns.map(c=>({...c,a:accounts.find(a=>a.id===c.account_id)})).filter(c=>!c.a.alt).sort((x,y)=>y.week-x.week).map(({a,...c})=>({week:c.week,title:c.title,style:c.style,id:a.id,username:a.username,avatar_version:a.avatar_version,pictured:a.pictured,look:a.look}));},
+    async hall(){return this.crowns.map(c=>({...c,a:accounts.find(a=>a.id===c.account_id)})).filter(c=>!out(c.a.id)).sort((x,y)=>y.week-x.week).map(({a,...c})=>({week:c.week,title:c.title,style:c.style,id:a.id,username:a.username,avatar_version:a.avatar_version,pictured:a.pictured,look:a.look}));},
     async crown(week,id,replace){const c=this.crownAt(week);if(!c)this.crowns.push({week,account_id:id,title:null,style:null});else if(replace&&c.account_id!==id)Object.assign(c,{account_id:id,title:null,style:null});},
     async uncrown(week){this.crowns=this.crowns.filter(c=>c.week.getTime()!==week.getTime());},
     async clearTitle(week){const c=this.crownAt(week);if(c)Object.assign(c,{title:null,style:null});},
     async firstGameAt(){return games.length?new Date(Math.min(...games.map(g=>g.ended_at))):null;},
     async setChampion(week,id,title,style){this.crowns=this.crowns.filter(c=>c.week.getTime()!==week.getTime());this.crowns.push({week,account_id:id,title,style});},
     async setAlt(id,alt){accounts.find(a=>a.id===id).alt=alt;},
+    async deleteAccount(id){accounts.splice(accounts.findIndex(a=>a.id===id),1);for(let i=rows.length-1;i>=0;i--)if(rows[i].account===id)rows.splice(i,1);this.items=this.items.filter(i=>i.account!==id);this.ledger=this.ledger.filter(l=>l.account!==id);this.crowns=this.crowns.filter(c=>c.account_id!==id);},
+    async approve(id){Object.assign(accounts.find(a=>a.id===id),{approved:true,alt:false});},
+    async approvedOf(ids){return new Set(accounts.filter(a=>ids.includes(a.id)&&a.approved!==false).map(a=>a.id));},
+    async waiting(){return accounts.filter(a=>a.approved===false&&!a.alt).length;},
     async history(id){
       return rows.filter(r=>r.account===id).map(r=>{const g=games.find(x=>x.id===r.game_id);return {script:g.script,ended_at:g.ended_at,players:g.size,role:r.role,initial_role:r.initialRole,evil:r.evil,won:r.won,survived:r.survived,demon:r.demon};}).sort((a,b)=>b.ended_at-a.ended_at);
     },
@@ -243,7 +251,7 @@ async function shop(clock=()=>Date.UTC(2026,0,15)){ // a Thursday
   const server=await new Promise(done=>{const s=app.listen(0,'127.0.0.1',()=>done(s));});
   const base=`http://127.0.0.1:${server.address().port}/botc/api/game`;
   const browser=()=>{let cookie='';return async(path,body)=>{const r=await fetch(base+path,{method:body===undefined?'GET':'POST',headers:{'Content-Type':'application/json',...(cookie?{cookie}:{})},body:body===undefined?undefined:JSON.stringify(body)}),set=r.headers.get('set-cookie');if(set)cookie=set.split(';')[0];return {status:r.status,data:await r.json()};};};
-  const member=async name=>{const call=browser();await call('/account/register',{username:name,password:'hunter22'});return {call,account:store.accounts.find(a=>a.username===name)};};
+  const member=async(name,{pending=false}={})=>{const call=browser();await call('/account/register',{username:name,password:'hunter22'});const account=store.accounts.find(a=>a.username===name);if(!pending)account.approved=true;return {call,account};};
   return {store,browser,member,close:()=>server.close()};
 }
 const shopTest=(name,fn)=>test(name,async()=>{const s=await shop();try{await fn(s);}finally{s.close();}});
@@ -466,6 +474,83 @@ shopTest('an admin can mark an alt account, which then can’t start, join or wa
   r=await alt.call('/bet',{code,team:'good',stake:10});assert.equal(r.status,403);
   await boss.call('/admin/alt',{username:'Spare',alt:false});
   assert.equal((await alt.call('/',{type:'join',name:'Spare',code})).status,200);
+});
+shopTest('a new account plays straight away, but its points wait for an admin to approve it',async({store,member})=>{
+  const boss=await member('Boss',{pending:true}),ana=await member('Ana',{pending:true});
+  // An admin's own account is approved when made; everyone else's waits.
+  assert.equal(store.accounts.find(a=>a.username==='Boss').approved,true);
+  assert.equal((await ana.call('/account')).data.account.pending,true);assert.equal((await boss.call('/account')).data.account.pending,undefined);
+  assert.equal((await boss.call('/account')).data.account.waiting,1);
+  // Playing works; points are earned and shown, but can't be spent, gifted or bet.
+  const code=(await ana.call('/',{type:'create',name:'Ana'})).data.code;
+  await played(store,ana.account,10,10,{points:30});
+  let r=await ana.call('/shop');assert.equal(r.data.pending,true);assert.equal(r.data.balance,300);
+  for(const [path,body] of [['/shop/buy',{item:'brass'}],['/shop/chest',{}],['/shop/gift',{to:'Boss',amount:10}],['/bet',{code,team:'good',stake:10}]]){
+    r=await ana.call(path,body);assert.equal(r.status,403,path);assert.match(r.data.error,/approve/);
+  }
+  // Off the boards until approved.
+  assert.equal((await ana.call('/leaderboard')).data.players.some(p=>p.username==='Ana'),false);
+  r=await boss.call('/admin');assert.equal(r.data.players.find(p=>p.username==='Ana').pending,true);
+  assert.equal((await ana.call('/admin/approve',{username:'Ana'})).status,403);
+  r=await boss.call('/admin/approve',{username:'Ana'});assert.equal(r.status,200);assert.equal(r.data.players.find(p=>p.username==='Ana').pending,false);
+  // Approved: the held points are usable and they're on the boards.
+  assert.equal((await ana.call('/account')).data.account.pending,undefined);assert.equal((await boss.call('/account')).data.account.waiting,0);
+  assert.equal((await ana.call('/leaderboard')).data.players.some(p=>p.username==='Ana'),true);
+  r=await ana.call('/shop/buy',{item:'brass'});assert.equal(r.status,200);assert.equal(r.data.balance,300-120);
+  // Approving also clears an alt mark.
+  const spare=await member('Spare',{pending:true});await boss.call('/admin/alt',{username:'Spare',alt:true});
+  assert.equal((await boss.call('/account')).data.account.waiting,0);
+  await boss.call('/admin/approve',{username:'Spare'});assert.equal(store.accounts.find(a=>a.username==='Spare').alt,false);
+  void spare;
+});
+test('accounts waiting for approval don’t count toward a recorded game, but keep their points when it is recorded',async()=>{
+  // Two approved accounts and one waiting: not recorded for anyone.
+  let store=memoryStore(),h=harness(store),t=table(store,3);store.accounts[2].approved=false;
+  goodWins(t.g);h.save(t.g);await settled();
+  assert.equal(h.load('ABCDEFGH').ledger.status,'skipped');assert.equal(store.rows.length,0);
+  // Three approved and one waiting: recorded, with the waiting player's points held.
+  store=memoryStore();h=harness(store);t=table(store,4);store.accounts[3].approved=false;
+  goodWins(t.g);h.save(t.g);await settled();
+  const saved=h.load('ABCDEFGH');assert.equal(saved.ledger.status,'saved');assert.equal(store.rows.length,4);
+  assert.equal(h.board.statusFor(saved,t.sessions[3]).held,true);assert.equal(h.board.statusFor(saved,t.sessions[0]).held,undefined);
+  assert.deepEqual((await store.totals()).map(r=>r.username).sort(),['Player0','Player1','Player2']);
+  await store.approve(store.accounts[3].id);
+  assert.equal((await store.totals()).length,4);
+});
+test('marking an alt later takes the games it padded off the boards and out of streaks',async()=>{
+  const store=memoryStore(),h=harness(store),t=table(store,3);
+  goodWins(t.g);h.save(t.g);await settled();
+  const week=()=>store.weekly(new Date(0),new Date(Date.now()+864e5));
+  assert.equal((await store.totals()).length,3);assert.equal((await week()).length,3);assert.equal(store.streakOf(store.accounts[0].id),1);
+  // Player2 was an alt: two real accounts are left, so the game no longer counts for anyone.
+  await store.setAlt(store.accounts[2].id,true);
+  assert.deepEqual(await store.totals(),[]);assert.deepEqual(await week(),[]);assert.equal(store.streakOf(store.accounts[0].id),0);
+  // The points themselves stay in the wallet; an admin can take them back separately.
+  assert.equal(await store.balance(store.accounts[0].id),45);
+});
+shopTest('an admin can delete an account, which leaves every table at once',async({store,member})=>{
+  const boss=await member('Boss'),[ana,bo,cy,di,ed]=await Promise.all(['Ana','Bo','Cy','Di','Ed'].map(n=>member(n)));
+  // In the lobby the seat goes.
+  let code=(await ana.call('/',{type:'create',name:'Ana'})).data.code;
+  await bo.call('/',{type:'join',name:'Bo',code});
+  assert.equal((await boss.call('/admin/delete',{username:'Bo'})).status,400);
+  assert.equal((await ana.call('/admin/delete',{username:'Bo',confirm:'Bo'})).status,403);
+  assert.equal((await boss.call('/admin/delete',{username:'Boss',confirm:'Boss'})).status,400);
+  let r=await boss.call('/admin/delete',{username:'Bo',confirm:'bo'});assert.equal(r.status,200);assert.equal(r.data.deleted,'Bo');
+  assert.equal(r.data.players.some(p=>p.username==='Bo'),false);
+  assert.deepEqual((await ana.call(`?code=${code}`)).data.players.map(p=>p.name),['Ana']);
+  assert.equal((await bo.call('/account')).data.account,null);
+  // Once a game has started the seat stays but belongs to nobody, and the host moves on if the host is deleted.
+  await ana.call('/',{type:'leave',code});
+  code=(await ana.call('/',{type:'create',name:'Ana'})).data.code;
+  for(const [p,n] of [[cy,'Cy'],[di,'Di'],[ed,'Ed']])await p.call('/',{type:'join',name:n,code});
+  const fifth=await member('Fy');await fifth.call('/',{type:'join',name:'Fy',code});
+  r=await ana.call('/',{type:'start',code});assert.equal(r.status,200,JSON.stringify(r.data));
+  await boss.call('/admin/delete',{username:'Ana',confirm:'Ana'});
+  assert.notEqual((await ana.call(`?code=${code}`)).status,200);
+  const seen=(await cy.call(`?code=${code}`)).data;
+  assert.equal(seen.players.length,5);const gone=seen.players.find(p=>p.name==='Ana');assert.equal(gone.away,true);assert.equal(gone.account??null,null);
+  assert.notEqual(seen.host,gone.id);
 });
 test('chest odds follow the published tiers and never give an earned-only item',()=>{
   const seen={};for(let i=0;i<4000;i++){const item=ITEM[rollChest()];assert(!item.unlock);seen[item.tier]=(seen[item.tier]||0)+1;}

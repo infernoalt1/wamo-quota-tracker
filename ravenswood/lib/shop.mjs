@@ -1,7 +1,7 @@
 // Spending points on decorations, mystery chests and gifts. Points come only from playing; there is no real money here.
 import { ITEM, KINDS, UNLOCKS, CHEST, GIFT, SETS, bundleOf, lookOf, progressOf, unlocked, rollChest, saleAt, salePrice } from './cosmetics.mjs';
 import { flair } from './engine.mjs';
-import { dress, keyOf, usernameOf } from './accounts.mjs';
+import { dress, keyOf, usernameOf, refusePending } from './accounts.mjs';
 import { dayStart, keptTitles } from './leaderboard.mjs';
 
 const itemOf=id=>typeof id==='string'&&Object.hasOwn(ITEM,id)?ITEM[id]:null;
@@ -27,7 +27,7 @@ export function mountShop(router,{store,identity,accounts,heldFor=()=>0,clock=Da
     const held=heldFor(account.id);
     return {
       balance:wallet.earned-wallet.spent+(wallet.adjust||0)-held,held,earned:wallet.earned,owned:wallet.owned,look:lookOf(account.look)||{},
-      progress:progressOf(rows,{champion:champ.wins}),kept:champ.kept,daily:{ready:!won.has(account.id),resetsAt:since.getTime()+86400000},
+      progress:progressOf(rows,{champion:champ.wins}),kept:champ.kept,...(account.approved===false?{pending:true}:{}),daily:{ready:!won.has(account.id),resetsAt:since.getTime()+86400000},
       chest:prices.chest,sale:prices.sale&&{name:prices.sale.name,off:prices.sale.off,until:prices.sale.until},gift:{...GIFT,allowed:rows.length>=GIFT.minGames},
       gifts:gifts.map(g=>({from:g.username,amount:g.amount,at:new Date(g.at).getTime()})),
     };
@@ -42,6 +42,7 @@ export function mountShop(router,{store,identity,accounts,heldFor=()=>0,clock=Da
   // The page sends the price it showed, so nobody pays a price they did not see when a sale starts or ends.
   const checkPrice=(req,price,sale)=>{if(req.body?.price!==undefined&&req.body.price!==price)throw refuse(sale?'Prices have just changed. Check the new price and try again.':'The sale has ended, so prices are back to normal. Check the price and try again.',409);};
   router.post('/shop/buy',handle(async(req,res,account)=>{
+    refusePending(account);
     const item=itemOf(req.body?.item);
     if(!item?.price)throw refuse('That item is not for sale.');
     const prices=pricesNow(),price=prices.of(item);checkPrice(req,price,prices.sale);
@@ -51,6 +52,7 @@ export function mountShop(router,{store,identity,accounts,heldFor=()=>0,clock=Da
     res.json({...await stateOf(saved),later});
   }));
   router.post('/shop/chest',handle(async(req,res,account)=>{
+    refusePending(account);
     const {chest,sale}=pricesNow();checkPrice(req,chest.price,sale);
     const opened=await store.openChest(account.id,{price:chest.price,refund:chest.refund,held:heldFor(account.id),roll:()=>rollChest(),bundle:bundleOf});
     if(opened.result==='short')throw refuse(`A chest costs ${chest.price} points.`);
@@ -60,6 +62,7 @@ export function mountShop(router,{store,identity,accounts,heldFor=()=>0,clock=Da
     res.json({...await stateOf(account),opened:{item:opened.item,duplicate:opened.duplicate,refund:opened.duplicate?chest.refund:0}});
   }));
   router.post('/shop/gift',handle(async(req,res,account)=>{
+    refusePending(account);
     const amount=req.body?.amount;
     if(!Number.isInteger(amount)||amount<GIFT.min)throw refuse(`Gift at least ${GIFT.min} points.`);
     const to=await store.byKey(keyOf(usernameOf(req.body?.to)));

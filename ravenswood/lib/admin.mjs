@@ -19,7 +19,7 @@ const LETTERS='abcdefghjkmnpqrstuvwxyz23456789';
 export const tempPassword=()=>Array.from({length:3},()=>Array.from({length:4},()=>LETTERS[randomInt(LETTERS.length)]).join('')).join('-');
 
 // `heldFor(accountId)` is what the account has staked on spectator bets still being played.
-export function mountAdmin(router,{store,identity,admins=adminKeys(),heldFor=()=>0}){
+export function mountAdmin(router,{store,identity,admins=adminKeys(),heldFor=()=>0,evictAll=()=>{},dropBets=()=>{}}){
   const refuse=(message,status=400)=>Object.assign(Error(message),{status,expose:true});
   const handle=fn=>async(req,res)=>{try{
     if(req.method==='POST'&&req.headers.origin&&new URL(req.headers.origin).host!==req.headers.host)throw refuse('Use the game website.',403);
@@ -37,7 +37,7 @@ export function mountAdmin(router,{store,identity,admins=adminKeys(),heldFor=()=
       max:GRANT.max,recallPer:RECALL.per,
       chromas:chromas.map(c=>({username:c.username,sets:[...new Set(c.items.map(setOf))].sort()})),
       grants:grants.map(g=>({to:g.to,by:g.by,amount:g.amount,at:time(g.at)})),
-      players:rows.map(r=>{const held=heldFor(r.id);return {username:r.username,alt:!!r.alt,balance:r.earned-r.spent+r.adjust-held,held,earned:r.earned,spent:r.spent,games:r.games,joined:time(r.created_at)};}),
+      players:rows.map(r=>{const held=heldFor(r.id);return {username:r.username,alt:!!r.alt,pending:r.approved===false&&!r.alt,balance:r.earned-r.spent+r.adjust-held,held,earned:r.earned,spent:r.spent,games:r.games,joined:time(r.created_at)};}),
     };
   }
   router.get('/admin',handle(async(req,res)=>res.json(await overview())));
@@ -47,7 +47,7 @@ export function mountAdmin(router,{store,identity,admins=adminKeys(),heldFor=()=
     const [wallet,rows,totals]=await Promise.all([store.wallet(p.id),store.activity(p.id),store.activityTotals(p.id)]);
     const held=heldFor(p.id);
     res.json({player:{
-      username:p.username,alt:!!p.alt,balance:wallet.earned-wallet.spent+(wallet.adjust||0)-held,held,owned:wallet.owned,
+      username:p.username,alt:!!p.alt,pending:p.approved===false&&!p.alt,balance:wallet.earned-wallet.spent+(wallet.adjust||0)-held,held,owned:wallet.owned,
       totals:Object.fromEntries(totals.map(t=>[t.kind,{n:t.n,total:t.total}])),
       activity:rows.map(r=>({kind:r.kind,delta:r.delta,item:r.item??null,other:r.other??null,won:r.won??null,script:r.script??null,at:time(r.at)})),
     }});
@@ -66,6 +66,21 @@ export function mountAdmin(router,{store,identity,admins=adminKeys(),heldFor=()=
     if(!Number.isInteger(per)||per<0||per>GRANT.max)throw refuse(`Pay between 0 and ${GRANT.max} points for each set.`);
     const recalled=await store.recallChromas({items:CHROMA,setOf,by:account.id,per});
     res.json({...await overview(),recalled});
+  }));
+  // Approve a new account: its held points count from now on, and it counts toward recorded games.
+  router.post('/admin/approve',handle(async(req,res)=>{
+    const p=await playerNamed(req.body?.username);
+    await store.approve(p.id);
+    res.json({...await overview(),approved:p.username});
+  }));
+  // Delete an account for good. It leaves every table at once, and its open bets are dropped. The admin types the name to confirm.
+  router.post('/admin/delete',handle(async(req,res,account)=>{
+    const p=await playerNamed(req.body?.username);
+    if(p.id===account.id)throw refuse('You can’t delete your own account.');
+    if(keyOf(String(req.body?.confirm||''))!==keyOf(p.username))throw refuse(`Type ${p.username} to confirm.`);
+    evictAll(p.session);dropBets(p.id);
+    await store.deleteAccount(p.id);
+    res.json({...await overview(),deleted:p.username});
   }));
   // Mark (or unmark) a spare account as an alt: it can't join, start or watch games, or bet.
   router.post('/admin/alt',handle(async(req,res,account)=>{

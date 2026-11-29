@@ -3,11 +3,12 @@ import pg from 'pg';
 import bcrypt from 'bcrypt';
 import { randomUUID } from 'node:crypto';
 import { lookOf } from './cosmetics.mjs';
+import { evict } from './engine.mjs';
 
 const MAX_PICTURE=48*1024;
 const MINUTE=60*1000;
 const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
-const COLUMNS='id,username,password_hash,session,avatar_version,avatar IS NOT NULL AS pictured,look,alt';
+const COLUMNS='id,username,password_hash,session,avatar_version,avatar IS NOT NULL AS pictured,look,alt,approved';
 const SCHEMA=`CREATE TABLE IF NOT EXISTS botc_accounts(
   id UUID PRIMARY KEY,
   username TEXT NOT NULL,
@@ -65,10 +66,17 @@ CREATE TABLE IF NOT EXISTS botc_champions(
   set_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 -- An alt is a spare account an admin has marked: it can't join, start or watch games, or bet.
-ALTER TABLE botc_accounts ADD COLUMN IF NOT EXISTS alt BOOLEAN NOT NULL DEFAULT false`;
-// A win streak is every win since the account's last loss.
+ALTER TABLE botc_accounts ADD COLUMN IF NOT EXISTS alt BOOLEAN NOT NULL DEFAULT false;
+-- New accounts wait for an admin to approve them; accounts from before this existed are approved.
+ALTER TABLE botc_accounts ADD COLUMN IF NOT EXISTS approved BOOLEAN NOT NULL DEFAULT true`;
+// A recorded game needs this many logged-in accounts.
+export const MIN_ACCOUNTS=3;
+// Games that still count on the boards: at least MIN_ACCOUNTS of their players are approved accounts not marked as alts.
+// Marking alts later takes the games they padded off the boards (and out of streaks), wherever the points went.
+const COUNTED=`(SELECT c.game_id FROM botc_game_players c JOIN botc_accounts ca ON ca.id=c.account_id WHERE NOT ca.alt AND ca.approved GROUP BY c.game_id HAVING count(*)>=${MIN_ACCOUNTS})`;
+// A win streak is every win since the account's last loss, in games that count.
 const STREAK=`SELECT a.id,a.username,count(*)::int AS streak FROM botc_game_players p JOIN botc_games g ON g.id=p.game_id JOIN botc_accounts a ON a.id=p.account_id
-  WHERE p.won AND g.ended_at>coalesce((SELECT max(g2.ended_at) FROM botc_game_players p2 JOIN botc_games g2 ON g2.id=p2.game_id WHERE p2.account_id=p.account_id AND NOT p2.won),'-infinity'::timestamptz)`;
+  WHERE p.won AND p.game_id IN ${COUNTED} AND g.ended_at>coalesce((SELECT max(g2.ended_at) FROM botc_game_players p2 JOIN botc_games g2 ON g2.id=p2.game_id WHERE p2.account_id=p.account_id AND NOT p2.won AND p2.game_id IN ${COUNTED}),'-infinity'::timestamptz)`;
 // A balance is what games earned, less what was bought, plus everything in the ledger (chests, gifts and bets).
 const BALANCE=`(SELECT coalesce(sum(points),0)::int FROM botc_game_players WHERE account_id=$1)
   -(SELECT coalesce(sum(price),0)::int FROM botc_items WHERE account_id=$1)
@@ -80,7 +88,7 @@ const TOTALS=`SELECT a.id,a.username,a.avatar_version,a.avatar IS NOT NULL AS pi
   count(*) FILTER(WHERE p.evil)::int AS evil_games,count(*) FILTER(WHERE p.evil AND p.won)::int AS evil_wins,
   count(*) FILTER(WHERE p.demon AND p.won)::int AS demon_wins
 FROM botc_game_players p JOIN botc_games g ON g.id=p.game_id JOIN botc_accounts a ON a.id=p.account_id
-WHERE ($1::text IS NULL OR g.script=$1) AND NOT a.alt GROUP BY a.id`;
+WHERE ($1::text IS NULL OR g.script=$1) AND NOT a.alt AND a.approved AND p.game_id IN ${COUNTED} GROUP BY a.id`;
 export function pgStore(pool){
   let ready;
   const prepare=()=>ready||=pool.query(SCHEMA).catch(e=>{ready=null;throw e;});
@@ -100,8 +108,8 @@ export function pgStore(pool){
     finally{client.release();}
   }
   return {
-    async create({id,username,key,hash,session}){
-      try{return await one(`INSERT INTO botc_accounts(id,username,username_key,password_hash,session) VALUES($1,$2,$3,$4,$5) RETURNING ${COLUMNS}`,[id,username,key,hash,session]);}
+    async create({id,username,key,hash,session,approved=false}){
+      try{return await one(`INSERT INTO botc_accounts(id,username,username_key,password_hash,session,approved) VALUES($1,$2,$3,$4,$5,$6) RETURNING ${COLUMNS}`,[id,username,key,hash,session,approved]);}
       catch(e){if(e.code==='23505')return null;throw e;}
     },
     byKey:key=>one(`SELECT ${COLUMNS} FROM botc_accounts WHERE username_key=$1`,[key]),
@@ -122,13 +130,13 @@ export function pgStore(pool){
     weekly:(from,to)=>query(`SELECT a.id,a.username,a.avatar_version,a.avatar IS NOT NULL AS pictured,a.look,
       coalesce(sum(p.points),0)::int AS points,count(*)::int AS games,count(*) FILTER(WHERE p.won)::int AS wins
       FROM botc_game_players p JOIN botc_games g ON g.id=p.game_id JOIN botc_accounts a ON a.id=p.account_id
-      WHERE g.ended_at>=$1 AND g.ended_at<$2 AND NOT a.alt GROUP BY a.id`,[from,to]),
+      WHERE g.ended_at>=$1 AND g.ended_at<$2 AND NOT a.alt AND a.approved AND p.game_id IN ${COUNTED} GROUP BY a.id`,[from,to]),
     streaksOf:async ids=>new Map((await query(STREAK+' AND p.account_id=ANY($1::uuid[]) GROUP BY a.id,a.username',[ids])).map(r=>[r.id,r.streak])),
-    // Alt accounts are left off every board, the champion pick and the streaks.
-    streaks:min=>query(STREAK+' AND NOT a.alt GROUP BY a.id,a.username HAVING count(*)>=$1',[min]),
+    // Alt accounts, and accounts still waiting for approval, are left off every board, the champion pick and the streaks.
+    streaks:min=>query(STREAK+' AND NOT a.alt AND a.approved GROUP BY a.id,a.username HAVING count(*)>=$1',[min]),
     // Every round's champion, newest first, keyed by the start of their reign. Alts are left out.
     hall:()=>query(`SELECT c.week,c.title,c.style,a.id,a.username,a.avatar_version,a.avatar IS NOT NULL AS pictured,a.look
-      FROM botc_champions c JOIN botc_accounts a ON a.id=c.account_id WHERE NOT a.alt ORDER BY c.week DESC`),
+      FROM botc_champions c JOIN botc_accounts a ON a.id=c.account_id WHERE NOT a.alt AND a.approved ORDER BY c.week DESC`),
     // Record a reign's champion. `replace` (for the reign under way) swaps in a different account, title cleared.
     crown:(week,id,replace)=>query(`INSERT INTO botc_champions(week,account_id) VALUES($1,$2) ON CONFLICT(week) DO ${replace?'UPDATE SET account_id=$2,title=NULL,style=NULL,set_at=now() WHERE botc_champions.account_id<>$2':'NOTHING'}`,[week,id]),
     uncrown:week=>query('DELETE FROM botc_champions WHERE week=$1',[week]),
@@ -136,6 +144,12 @@ export function pgStore(pool){
     firstGameAt:async()=>(await one('SELECT min(ended_at) AS at FROM botc_games'))?.at??null,
     setChampion:(week,id,title,style)=>query('INSERT INTO botc_champions(week,account_id,title,style) VALUES($1,$2,$3,$4) ON CONFLICT(week) DO UPDATE SET account_id=$2,title=$3,style=$4,set_at=now()',[week,id,title,style&&JSON.stringify(style)]),
     setAlt:(id,alt)=>query('UPDATE botc_accounts SET alt=$2 WHERE id=$1',[id,alt]),
+    // Approving an account also clears an alt mark: an admin has said it is a real player.
+    // Deleting an account removes its games, purchases, ledger and champion reigns with it.
+    deleteAccount:id=>query('DELETE FROM botc_accounts WHERE id=$1',[id]),
+    approve:id=>query('UPDATE botc_accounts SET approved=true,alt=false WHERE id=$1',[id]),
+    approvedOf:async ids=>new Set((await query('SELECT id FROM botc_accounts WHERE id=ANY($1::uuid[]) AND approved',[ids])).map(r=>r.id)),
+    waiting:async()=>(await one('SELECT count(*)::int AS n FROM botc_accounts WHERE NOT approved AND NOT alt')).n,
     history:id=>query(`SELECT g.script,g.ended_at,g.players,p.role,p.initial_role,p.evil,p.won,p.survived,p.demon
       FROM botc_game_players p JOIN botc_games g ON g.id=p.game_id WHERE p.account_id=$1 ORDER BY g.ended_at DESC`,[id]),
     setLook:(id,look)=>one(`UPDATE botc_accounts SET look=$2 WHERE id=$1 RETURNING ${COLUMNS}`,[id,look&&JSON.stringify(look)]),
@@ -208,7 +222,7 @@ export function pgStore(pool){
     grants:()=>query(`SELECT t.username AS "to",b.username AS "by",l.delta AS amount,l.at FROM botc_ledger l
       JOIN botc_accounts t ON t.id=l.account_id LEFT JOIN botc_accounts b ON b.id=l.other_id WHERE l.kind='grant' ORDER BY l.at DESC LIMIT 20`),
     // Every account's points, for the admin page.
-    balances:()=>query(`SELECT a.id,a.username,a.created_at,a.alt,coalesce(g.earned,0)::int AS earned,coalesce(g.games,0)::int AS games,
+    balances:()=>query(`SELECT a.id,a.username,a.created_at,a.alt,a.approved,coalesce(g.earned,0)::int AS earned,coalesce(g.games,0)::int AS games,
       coalesce(i.spent,0)::int AS spent,coalesce(l.adjust,0)::int AS adjust FROM botc_accounts a
       LEFT JOIN (SELECT account_id,sum(points) AS earned,count(*) AS games FROM botc_game_players GROUP BY account_id) g ON g.account_id=a.id
       LEFT JOIN (SELECT account_id,sum(price) AS spent FROM botc_items GROUP BY account_id) i ON i.account_id=a.id
@@ -243,6 +257,8 @@ export function defaultStore(){
   return pgStore(pool);
 }
 const refuse=(message,status=400)=>Object.assign(Error(message),{status,expose:true});
+// Points earned while waiting for approval are kept, but can't be spent, gifted or bet until then.
+export function refusePending(account){if(account?.approved===false)throw refuse('Your account is waiting for an admin to approve it. Your points are saved, and you can use them once you’re approved.',403);}
 export const pictureOf=a=>a?.pictured?`${a.id}?v=${a.avatar_version}`:null;
 const summary=a=>a?{username:a.username,avatar:pictureOf(a),look:lookOf(a.look)}:null;
 export const keyOf=username=>username.toLocaleLowerCase('en');
@@ -259,7 +275,7 @@ const clientOf=req=>req.headers['x-forwarded-for']?.split(',').at(-1).trim()||re
 
 export function mountAccounts(router,{store,rooms,identity,setSession,admins=new Set()}){
   // Your own account also says whether you are an admin, so the game shows you the admin page.
-  const mine=a=>{const s=summary(a);if(s&&admins.has(keyOf(a.username)))s.admin=true;return s;};
+  const mine=a=>{const s=summary(a);if(s&&admins.has(keyOf(a.username)))s.admin=true;if(s&&a.approved===false)s.pending=true;return s;};
   const hits=new Map();
   function limit(key,max,ms){
     const now=Date.now();
@@ -276,6 +292,8 @@ export function mountAccounts(router,{store,rooms,identity,setSession,admins=new
       if(seat&&change(seat,game)!==false)rooms.set(code,{state:JSON.stringify(game),updated:Date.now()});
     }
   }
+  // A deleted account leaves every table at once (see evict in the engine).
+  function evictAll(session){for(const [code,room] of seatedIn(session)){const game=JSON.parse(room.state);evict(game,session);rooms.set(code,{state:JSON.stringify(game),updated:Date.now()});}}
   function latestRoom(session){
     let best=null;
     for(const [code,room] of seatedIn(session)){const game=JSON.parse(room.state);if(game.phase!=='ended'&&game.players.some(p=>p.session===session)&&(!best||room.updated>best.updated))best={code,updated:room.updated};}
@@ -291,14 +309,18 @@ export function mountAccounts(router,{store,rooms,identity,setSession,admins=new
   router.get('/account',handle(async(req,res)=>{
     if(!store)return res.json({enabled:false,account:null});
     const session=identity(req),account=session?await store.bySession(session):null;
-    res.json({enabled:true,account:mine(account),room:account?latestRoom(session):null});
+    const me=mine(account);
+    // Admins see how many new accounts are waiting for them.
+    if(me?.admin)me.waiting=await store.waiting();
+    res.json({enabled:true,account:me,room:account?latestRoom(session):null});
   }));
   router.post('/account/register',handle(async(req,res)=>{
     limit(`register:${clientOf(req)}`,30,60*MINUTE);
     const username=usernameOf(req.body?.username),password=passwordOf(req.body?.password),session=identity(req)||randomUUID();
     if(await store.bySession(session))throw refuse('Log out before making another account.');
     // Keeping the guest's session means a player who signs up mid-game keeps their seat.
-    const account=await store.create({id:randomUUID(),username,key:keyOf(username),hash:await bcrypt.hash(password,10),session});
+    // New accounts wait for an admin's approval (an admin's own account doesn't). They can play straight away.
+    const account=await store.create({id:randomUUID(),username,key:keyOf(username),hash:await bcrypt.hash(password,10),session,approved:admins.has(keyOf(username))});
     if(!account)throw refuse('That username is taken.',409);
     setSession(req,res,session);
     res.json({account:mine(account),room:latestRoom(session)});
@@ -349,5 +371,5 @@ export function mountAccounts(router,{store,rooms,identity,setSession,admins=new
     const a=store&&session?await store.bySession(session).catch(()=>null):null;
     if(a?.alt)throw refuse('This account is marked as an alt, so it can’t join games. Ask an admin if this is a mistake.',403);
   }
-  return {seatFor,eachSeat,refuseAlt};
+  return {seatFor,eachSeat,refuseAlt,evictAll};
 }

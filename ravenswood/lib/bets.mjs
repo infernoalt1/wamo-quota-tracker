@@ -59,5 +59,7 @@ export function createBets({store}){
     const mine=bets.find(b=>b.session===session);
     return {open:isOpen(game),min:BET.min,max:BET.max,pool:{good:sum('good'),evil:sum('evil')},count:bets.length,mine:mine?{team:mine.team,stake:mine.stake}:null};
   }
-  return {place,settle,sync,forgetRoom,viewFor,heldFor};
+  // A deleted account's open bets are dropped, as if never placed.
+  function drop(account){for(const book of books.values())if(!book.result)book.bets=book.bets.filter(b=>b.account!==account);}
+  return {place,settle,sync,forgetRoom,viewFor,heldFor,drop};
 }

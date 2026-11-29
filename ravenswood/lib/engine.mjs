@@ -101,6 +101,15 @@ function unseat(g,p){
  g.groups.forEach(c=>{c.members=c.members.filter(id=>id!==p.id);});g.groups=g.groups.filter(c=>c.members.length);
  if(g.host===p.id)g.host=g.players[0]?.id;
 }
+// An account deleted by an admin leaves the table at once. In the lobby its seat goes. Once a game has started the seat
+// stays (the game needs it) but belongs to nobody, so it shows as offline and its owner can no longer see or act.
+export function evict(g,session){
+ g.spectators=(g.spectators||[]).filter(s=>s.session!==session);
+ const p=g.players.find(x=>x.session===session);if(!p)return;
+ if(g.phase==='lobby'){unseat(g,p);return;}
+ p.session=crypto.randomUUID();p.account=null;p.avatar=null;
+ if(g.host===p.id)g.host=g.players.find(x=>x!==p)?.id;
+}
 // Back to the lobby in the same room: the code, link, host, seats and settings all carry over.
 function rematch(g){
  const {code,host,players,spectators=[],round,settings,created,phase,seq}=g;

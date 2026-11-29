@@ -1136,3 +1136,22 @@ button.leader-row:hover{background:#ffffff08}
 .irl-info dt{font-size:10px;font-weight:600;letter-spacing:1.2px;text-transform:uppercase;color:#c99aa1}
 .irl-info dd{margin:2px 0 0;font-size:14px;color:var(--text)}
 .irl-script{color:var(--muted)}
+
+/* Approving new accounts: the Admin tab's waiting list, a count on the Admin button, and the new player's notes. */
+.nav-badge{min-width:16px;height:16px;padding:0 4px;border-radius:999px;background:#c25b6e;color:#fff;font-size:10px;font-style:normal;font-weight:700;line-height:16px;text-align:center}
+.new-tag{margin-left:6px;padding:1px 7px;border-radius:999px;background:#2c4a5e;color:#b7e0ff;font-size:10px;font-style:normal;font-weight:600;vertical-align:2px}
+.admin-waiting{margin:14px 0 4px;padding:12px;border:1px solid #3f5a6e;border-radius:8px;background:#18212a}
+.admin-waiting .small{margin:6px 0 10px}
+.admin-waiting-list{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.admin-waiting-list li{display:flex;align-items:center;gap:8px}
+.admin-waiting-name{flex:1;min-width:0;display:grid;gap:2px;padding:4px 0;color:var(--text);text-align:left;cursor:pointer}
+.admin-waiting-name small{color:var(--muted);font-size:11px}
+.admin-pending-note{border-top:0;margin-top:10px;padding:10px 12px;border:1px solid #3f5a6e;border-radius:8px;background:#18212a}
+.pending-note{border-color:#3f5a6e;color:#c9dcea}
+.pending-tag{display:flex;align-items:center;gap:5px;margin-top:6px;color:#9cc4de;font-size:12px}
+
+/* Deleting an account from the Admin tab. */
+.admin-delete p{margin:0;font-size:13px}
+.secondary.danger{border-color:#7a4545;color:#f0c4c4}
+.primary.danger{background:#c25b6e;border-color:#d97a8b;color:#fff}
+.primary.danger:hover:not(:disabled){background:#d06a7c}

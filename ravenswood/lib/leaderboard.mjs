@@ -2,12 +2,12 @@
 import { randomUUID } from 'node:crypto';
 import { results } from './engine.mjs';
 import { SCRIPTS } from './characters.mjs';
-import { pictureOf, keyOf, usernameOf } from './accounts.mjs';
+import { pictureOf, keyOf, usernameOf, MIN_ACCOUNTS } from './accounts.mjs';
 import { adminKeys } from './admin.mjs';
 import { POINTS, lookOf, CHAMPION_STYLE, championStyleOf, stillStyleOf } from './cosmetics.mjs';
 
 // With fewer accounts at the table, one person with several browser profiles could farm wins.
-export const MIN_ACCOUNTS=3;
+export { MIN_ACCOUNTS };
 
 const tally=rows=>({games:rows.length,wins:rows.filter(r=>r.won).length});
 // The daily bonus resets at midnight UTC, the same moment for everyone.
@@ -176,7 +176,10 @@ export function mountLeaderboard(router,{store,rooms,identity=()=>null,admins=ad
     try{
       const rows=results(game),accounts=await store.accountIds(rows.map(r=>r.session));
       const players=rows.filter(r=>accounts.has(r.session)).map(({session,...r})=>({...r,account:accounts.get(session)}));
-      if(players.length<MIN_ACCOUNTS){settle(code,id,l=>{l.status='skipped';});onRecorded(game,'skipped');return;}
+      // Only approved accounts count toward the minimum, so fresh alts can't make a game count. Waiting accounts still
+      // have the game saved, with their points held until they are approved.
+      const approved=await store.approvedOf(players.map(p=>p.account));
+      if(players.filter(p=>approved.has(p.account)).length<MIN_ACCOUNTS){settle(code,id,l=>{l.status='skipped';});onRecorded(game,'skipped');return;}
       const wonToday=await store.wonSince(players.filter(p=>p.won).map(p=>p.account),dayStart());
       const streaks=await store.streaksOf(players.filter(p=>p.won).map(p=>p.account));
       const earned=new Map(players.map(p=>[p.account,pointsFor(p,!wonToday.has(p.account),p.won?streaks.get(p.account)||0:0)]));
@@ -184,6 +187,7 @@ export function mountLeaderboard(router,{store,rooms,identity=()=>null,admins=ad
       await store.saveGame({id,script:game.settings.script,winner:game.winner,reason:game.reason,size:rows.length,players});
       settle(code,id,l=>{
         l.status='saved';l.sessions=rows.filter(r=>accounts.has(r.session)).map(r=>r.session);
+        l.held=l.sessions.filter(s=>!approved.has(accounts.get(s)));
         l.points=Object.fromEntries(l.sessions.map(s=>[s,earned.get(accounts.get(s))]));
       });
       onRecorded(game,'saved');
@@ -199,6 +203,6 @@ export function mountLeaderboard(router,{store,rooms,identity=()=>null,admins=ad
       const id=randomUUID();game.ledger={id,status:'pending',sessions:[]};
       queueMicrotask(()=>write(game.code,id,structuredClone(game)));
     },
-    statusFor:(game,session)=>game.ledger?{status:game.ledger.status,counted:game.ledger.sessions.includes(session),needed:MIN_ACCOUNTS,...(game.ledger.points?.[session]?{points:game.ledger.points[session]}:{})}:null,
+    statusFor:(game,session)=>game.ledger?{status:game.ledger.status,counted:game.ledger.sessions.includes(session),...(game.ledger.held?.includes(session)?{held:true}:{}),needed:MIN_ACCOUNTS,...(game.ledger.points?.[session]?{points:game.ledger.points[session]}:{})}:null,
   };
 }
