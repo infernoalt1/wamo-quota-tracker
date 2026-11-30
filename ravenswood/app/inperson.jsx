@@ -1,14 +1,15 @@
 'use client';
-// In-person games on one phone: the Storyteller enters the players, checks the deal, then the phone goes round so each
-// player sees their own character. The Storyteller runs the rest of the game with their own grimoire.
+// In-person games on one phone. Either the phone is the Storyteller and runs the whole game (see phonegame.jsx), or a
+// human Storyteller enters the players, checks the deal, and the phone goes round so each player sees their character.
 import {useEffect,useState} from 'react';
 import {ArrowRight,Check,Dices,Eye,EyeOff,LockKeyhole,Plus,RotateCcw,Shuffle,X,ChevronUp,ChevronDown} from 'lucide-react';
 import {ROLES,SCRIPTS} from '../lib/characters.mjs';
+import {PhoneGame,newPhoneGame,safeOnLoad} from './phonegame.jsx';
 import {MIN_PLAYERS,MAX_PLAYERS,charactersOf,countsFor,standardSetup,randomCharacters,deal,lookFor,setDrunkShown,isEvil} from '../lib/deal.mjs';
 
 const KEY='rw_in_person';
 const TYPES=[['townsfolk','Townsfolk'],['outsider','Outsiders'],['minion','Minions'],['demon','Demon']];
-const blank={open:false,stage:'setup',script:'tb',names:[],mode:'random',chosen:[],pins:{},setup:null,turn:0,dealt:false,again:false};
+const blank={open:false,stage:'setup',runner:'phone',script:'tb',names:[],mode:'random',chosen:[],pins:{},setup:null,turn:0,dealt:false,again:false,phone:null};
 function RoleIcon({id}){return <img className="role-icon" src={`/botc/icons/${id}.png`} alt="" draggable={false}/>;}
 // Saved on this phone, so a refresh in the middle of dealing picks up where it was.
 export function savedInPerson(){try{return {...blank,...JSON.parse(localStorage.getItem(KEY)||'{}')};}catch{return blank;}}
@@ -16,7 +17,7 @@ function save(state){try{localStorage.setItem(KEY,JSON.stringify(state));}catch{
 
 export function InPerson({onExit}){
  // A refresh never reopens someone's character on screen: it goes back to asking for them.
- const [s,setS]=useState(()=>{const x=savedInPerson();return {...x,open:true,stage:x.stage==='look'?'pass':x.stage};});
+ const [s,setS]=useState(()=>{const x=savedInPerson();return {...x,open:true,stage:x.stage==='look'?'pass':x.stage,phone:safeOnLoad(x.phone)};});
  const [name,setName]=useState(''),[error,setError]=useState('');
  useEffect(()=>{save(s);},[s]);
  const set=patch=>setS(x=>({...x,...patch}));
@@ -30,6 +31,7 @@ export function InPerson({onExit}){
    set({setup:deal({script:s.script,names:s.names,characters,pins:s.mode==='random'?{}:s.pins}),stage:'summary',dealt:false});
   }catch(e){setError(e.message);}
  }
+ if(s.stage==='phone'&&s.phone)return <PhoneGame p={s.phone} set={phone=>set({phone})} onAgain={()=>set({phone:newPhoneGame(s.names,s.script)})} onSetup={()=>set({stage:'setup',phone:null})}/>;
  if(s.stage==='summary')return <Grimoire s={s} set={set} reroll={dealNow}/>;
  if(s.stage==='pass')return <Pass name={s.setup.players[s.turn].name} onShow={()=>set({stage:'look'})}/>;
  if(s.stage==='look')return <Look look={lookFor(s.setup,s.turn)} script={s.script} onDone={()=>set(s.again?{stage:'summary',again:false}:s.turn+1<n?{stage:'pass',turn:s.turn+1}:{stage:'done',dealt:true})}/>;
@@ -43,32 +45,42 @@ export function InPerson({onExit}){
  // Setup: the script, the players in seating order, and how the characters are chosen.
  const addName=()=>{const v=name.trim().replace(/\s+/g,' ');if(!v)return;if(s.names.some(x=>x.toLowerCase()===v.toLowerCase())){setError('Two players can’t share a name.');return;}if(n>=MAX_PLAYERS){setError(`At most ${MAX_PLAYERS} players.`);return;}setError('');set({names:[...s.names,v],pins:{}});setName('');};
  const move=(i,d)=>{const a=[...s.names];[a[i],a[i+d]]=[a[i+d],a[i]];set({names:a,pins:{}});};
- const picking=s.mode==='pick',chosen=s.chosen.filter(id=>ROLES[id]?.script===s.script);
+ const phone=s.runner==='phone',picking=!phone&&s.mode==='pick',chosen=s.chosen.filter(id=>ROLES[id]?.script===s.script);
  const ready=n>=MIN_PLAYERS&&n<=MAX_PLAYERS&&(!picking||chosen.length===n);
+ function begin(){setError('');try{set({stage:'phone',phone:newPhoneGame(s.names,s.script)});}catch(e){setError(e.message);}}
  return <section className="irl-panel">
   <span className="eyebrow">ONE PHONE, NO SETUP</span><h2>Play in person.</h2>
-  <p className="small">Add everyone, then pass the phone round so each player sees their character. The Storyteller runs the rest with their own grimoire.</p>
+  <h3 className="irl-heading">Who’s the Storyteller?</h3>
+  <div className="irl-segment" role="group" aria-label="Who is the Storyteller">
+   <button className={phone?'active':''} onClick={()=>set({runner:'phone'})}>The phone</button>
+   <button className={!phone?'active':''} onClick={()=>set({runner:'person'})}>A person</button>
+  </div>
+  <p className="small">{phone?'Everyone plays. The phone deals, runs the nights and works out what everyone learns. One player keeps it during the day to record nominations and votes, and at night it goes round the circle.'
+   :'The phone deals the characters. The Storyteller checks the deal, then runs the game with their own grimoire.'}</p>
+  <h3 className="irl-heading">Script</h3>
   <div className="irl-segment" role="group" aria-label="Script">{Object.entries(SCRIPTS).map(([id,title])=><button key={id} className={s.script===id?'active':''} onClick={()=>set({script:id,chosen:[],pins:{}})}>{title}</button>)}</div>
 
-  <h3 className="irl-heading">Players <small>{n} · in seating order</small></h3>
+  <h3 className="irl-heading">Players <small>{n} · {phone?'clockwise, starting with whoever keeps the phone':'in seating order'}</small></h3>
   <ol className="irl-names">{s.names.map((x,i)=><li key={x}>
    <span className="irl-seat">{i+1}</span><span className="irl-name">{x}</span>
    <button className="icon-button" disabled={i===0} onClick={()=>move(i,-1)} aria-label={`Move ${x} up`}><ChevronUp size={15}/></button>
    <button className="icon-button" disabled={i===n-1} onClick={()=>move(i,1)} aria-label={`Move ${x} down`}><ChevronDown size={15}/></button>
    <button className="icon-button" onClick={()=>set({names:s.names.filter(y=>y!==x),pins:{}})} aria-label={`Remove ${x}`}><X size={15}/></button>
   </li>)}</ol>
-  <form className="irl-add" onSubmit={e=>{e.preventDefault();addName();}}><input value={name} maxLength={20} onChange={e=>setName(e.target.value)} placeholder="Player name" aria-label="Player name"/><button className="secondary compact" disabled={!name.trim()}><Plus size={14}/>Add</button></form>
+  <form className="irl-add" onSubmit={e=>{e.preventDefault();addName();}}><input value={name} maxLength={20} onChange={e=>setName(e.target.value)} placeholder={phone&&n===0?'Your name first: you keep the phone':'Player name'} aria-label="Player name"/><button className="secondary compact" disabled={!name.trim()}><Plus size={14}/>Add</button></form>
   {n>0&&n<MIN_PLAYERS&&<p className="small">{MIN_PLAYERS-n} more player{MIN_PLAYERS-n===1?'':'s'} needed.</p>}
 
+  {phone?<p className="small">The characters are a random standard setup, so nobody knows who’s who.</p>:<>
   <h3 className="irl-heading">Characters</h3>
   <div className="irl-segment" role="group" aria-label="How characters are chosen">
    <button className={!picking?'active':''} onClick={()=>set({mode:'random'})}><Dices size={14}/>Random</button>
    <button className={picking?'active':''} onClick={()=>set({mode:'pick'})}><Check size={14}/>Storyteller picks</button>
   </div>
   {!picking?<p className="small">A standard setup for {n>=MIN_PLAYERS?`${n} players`:'the table'}, chosen at random. You can check it and reroll before anyone looks.</p>
-  :<Picker script={s.script} n={n} names={s.names} chosen={chosen} pins={s.pins} set={set}/>}
+  :<Picker script={s.script} n={n} names={s.names} chosen={chosen} pins={s.pins} set={set}/>}</>}
   {error&&<p className="status-note error">{error}</p>}
-  <button className="primary irl-go" disabled={!ready} onClick={dealNow}>Deal <ArrowRight size={16}/></button>
+  {phone?<button className="primary irl-go" disabled={!ready} onClick={begin}>Start the game <ArrowRight size={16}/></button>
+  :<button className="primary irl-go" disabled={!ready} onClick={dealNow}>Deal <ArrowRight size={16}/></button>}
   {!ready&&n>=MIN_PLAYERS&&picking&&<p className="small irl-hint">Choose {n} characters, one for each player ({chosen.length} chosen).</p>}
   <button className="text-button" onClick={exit}>Back to Ravenswood</button>
  </section>;

@@ -294,7 +294,7 @@ function moonDeath(g,p,cause,by,wasActive){
  if(g.phase==='day'){g.diedToday=true;if(ROLES[p.role].type==='outsider')g.outsiderDied=true;}
  if(by.demon)g.players.filter(x=>x.role==='grandmother'&&x.grandchild===p.id&&active(g,x)).forEach(x=>kill(g,x,cause));
  // The Moonchild always chooses; whether it works depends on being sober and healthy tonight, not when they died.
- if(p.role==='moonchild'){p.moonPending=true;tell(g,p,'You died. Publicly choose a living player: select their seat. If they are good, they die tonight.');}
+ if(p.role==='moonchild'){p.moonPending=true;tell(g,p,g.settings.inPerson?'You died. Publicly choose a living player: tell the table, and the phone’s keeper records it. If they are good, they die tonight.':'You died. Publicly choose a living player: select their seat. If they are good, they die tonight.');}
  if(cause==='execution'){
   if(ROLES[p.role].type==='minion'&&g.players.some(x=>x.role==='minstrel'&&active(g,x)))g.players.filter(x=>x!==p&&x.role!=='minstrel').forEach(x=>drunkUntil(g,x,g.day+1));
   // Only an active Mastermind stops the game ending on the Demon's execution.
@@ -462,13 +462,15 @@ const KILLERS=['imp','zombuul','pukka','shabaloth','po','godfather'];
 // (a blind Gambler guess would only kill them); otherwise the Storyteller picks a random legal target.
 // An attacking Demon never picks itself, so a missed turn cannot pass the Demon on to a Minion.
 function autoChoose(g,p,q){
+ // In person there is no clock: a choice that was never made, or no longer fits, falls to the Storyteller.
+ const late=g.settings.inPerson?'You had no choice that still worked tonight':'You did not choose in time';
  const legal=g.players.filter(x=>(!q.notSelf||x!==p)&&(!q.aliveOnly||x.publicAlive)&&(!q.deadOnly||!x.publicAlive)&&x.id!==q.notId);
  if(q.count===0||q.role==='gambler'||(q.optional&&!KILLERS.includes(q.role))||legal.length<q.count){
-  tell(g,p,'You did not choose in time, so you used no ability tonight.');nightChoice(g,p,{key:q.key,skip:true},true);return;
+  tell(g,p,`${late}, so you used no ability tonight.`);nightChoice(g,p,{key:q.key,skip:true},true);return;
  }
  const living=legal.filter(x=>x.publicAlive&&x!==p),prefer=KILLERS.includes(q.role)?living.filter(x=>!evil(x)):living;
  const pool=prefer.length>=q.count?prefer:living.length>=q.count?living:legal;
- tell(g,p,'You did not choose in time, so the Storyteller chose for you.');
+ tell(g,p,`${late}, so the Storyteller chose for you.`);
  nightChoice(g,p,{key:q.key,targets:shuffle(pool).slice(0,q.count).map(x=>x.id)},true);
 }
 function nightTick(g,now,away){
@@ -572,6 +574,8 @@ export function tick(g,now=Date.now(),away=new Set()){
   const p=g.players.find(x=>x.role==='tinker'&&active(g,x));
   if(p&&!tinkerEndsGame(g)){if(!spared(g,p,'day',{}))log(g,`${p.name} dies.`);audit(g,'Tinker','Chosen to die during the day',`The Tinker might die at any time. Balance score ${pressure(g).toFixed(2)}.`);kill(g,p,'day');return true;}
  }
+ // In person the table sets its own pace: votes and days end when the phone's keeper says so.
+ if(g.settings.inPerson)return false;
  if(g.nomination&&now>=g.nomination.deadline){finishVote(g);return true;}
  if(!g.nomination&&g.deadline&&now>=g.deadline){endDay(g);return true;}
  // Someone dropping offline can be the last thing the ready table was waiting for.
@@ -643,7 +647,10 @@ export function act(g,session,data,away=new Set()){
  assert(g.phase==='day'&&!g.paused,'Wait for an active day.');
  if(data.type==='claim'){assert(data.role===''||ROLES[data.role]?.script===g.settings.script,'Choose a script character.');p.claim=data.role;return;}
  if(data.type==='moonchild'){
-  assert(p.moonPending,'You have no Moonchild choice to make.');assert(t?.alive,'Choose a living player.');
+  assert(t?.alive,'Choose a living player.');
+  // In person anyone can claim this out loud, and a claim that does nothing reads exactly like one that works.
+  if(!p.moonPending&&g.settings.inPerson&&!p.alive){log(g,`${p.name} is the Moonchild and chooses ${t.name}.`);return;}
+  assert(p.moonPending,'You have no Moonchild choice to make.');
   p.moonPending=false;g.moonTarget={by:p.id,target:t.id,good:!evil(t)};log(g,`${p.name} is the Moonchild and chooses ${t.name}.`);return;
  }
  if(data.type==='ready'){
@@ -708,3 +715,51 @@ export function view(g,session){
  groups,messages:g.messages.filter(m=>m.group?groups.some(c=>c.id===m.group):!m.to||(me&&(m.from===me.id||m.to===me.id))),
  ...(ended?{decisions:g.decisions,redHerring:player(g,g.redHerring)?.name,bluffs:g.bluffs.map(label),timeline:timeline(g)}:{})};
 }
+
+// In-person games: one phone, passed round the table. Nobody is the Storyteller, so this engine is, exactly as online.
+// At dusk the phone goes round once and every player makes tonight's choice in advance (or taps a player for show);
+// then the whole night is worked out in the usual order, and the phone goes round again with what each player learned.
+export function inPersonGame(names,script='tb'){
+ const g=newGame('INPERSON',names[0],'seat0');names.slice(1).forEach((n,i)=>join(g,n,`seat${i+1}`));
+ Object.assign(g.settings,{script,inPerson:true,daySeconds:900});return g;
+}
+// What each player will be asked tonight, by player id. A Ravenkeeper is asked in advance, in case they die.
+export function nightPlan(g){
+ const plan={};
+ const items=[...(g.pending?[g.pending]:[]),...g.queue];
+ for(const item of items){
+  const p=player(g,item.id);if(!p||plan[p.id])continue;
+  if(item.key){plan[p.id]=prompt(item);continue;}
+  if(moon(g)){
+   if(item.role==='moonchild'&&p.moonPending&&!g.nightDeaths.includes(p.id)){plan[p.id]={role:'moonchild',count:1,aliveOnly:true};continue;}
+   if(item.auto||!(p.alive||p.zombuulUp))continue;
+   const q=moonPrompt(g,p,item.role);if(q)plan[p.id]={role:item.role,...q};
+  }else if(p.alive&&p.shown===item.role&&['poisoner','monk','imp','fortune_teller','butler'].includes(item.role))
+   plan[p.id]={role:item.role,count:item.role==='fortune_teller'?2:1,notSelf:['monk','butler'].includes(item.role)};
+ }
+ if(!moon(g)&&g.day>1)g.players.filter(p=>p.alive&&p.shown==='ravenkeeper'&&!plan[p.id]).forEach(p=>{plan[p.id]={role:'ravenkeeper',count:1,ifDies:true};});
+ return plan;
+}
+const prompt=({role,count,notSelf,aliveOnly,deadOnly,notId,optional,character})=>({role,count,notSelf,aliveOnly,deadOnly,notId,optional,character});
+// Work out the whole night from the choices collected at dusk ({[player id]:{role,targets,character,skip}}), then dawn.
+export function resolveNight(g,choices){
+ for(let n=0;n<80&&g.phase==='night'&&g.pending;n++){
+  const q=g.pending,p=player(g,q.id),c=choices[p.id];
+  try{
+   assert(c&&c.role===q.role,'No choice.');
+   nightChoice(g,p,c.skip?{key:q.key,skip:true}:{key:q.key,targets:c.targets||[],character:c.character});
+  }catch{
+   if(g.pending!==q)continue;
+   try{autoChoose(g,p,q);}catch{if(g.pending===q){g.pending=null;advanceNight(g);}}
+  }
+ }
+ if(g.phase==='night'&&!g.pending)dawn(g);
+}
+// The phone's keeper records a vote: the players whose hands went up, then the count.
+export function countVote(g,hands){
+ assert(g.phase==='day'&&g.nomination,'There is no vote to count.');
+ g.nomination.hands=Object.fromEntries(hands.filter(id=>{const p=player(g,id);return p&&(p.alive||p.ghost);}).map(id=>[id,true]));
+ finishVote(g);
+}
+// The table stops early: nobody wins and every character is shown.
+export function stopEarly(g){if(['day','night'].includes(g.phase))callGame(g);}

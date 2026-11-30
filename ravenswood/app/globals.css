@@ -1155,3 +1155,51 @@ button.leader-row:hover{background:#ffffff08}
 .secondary.danger{border-color:#7a4545;color:#f0c4c4}
 .primary.danger{background:#c25b6e;border-color:#d97a8b;color:#fff}
 .primary.danger:hover:not(:disabled){background:#d06a7c}
+
+/* In-person games run by the phone: private turns passed round the circle, and the keeper's day board. */
+.pg-pass-to{margin-top:18px}
+.pg-stop{margin-top:18px;color:var(--muted);font-size:12px}
+.pg-turn{padding-bottom:10px}
+.pg-me{display:flex;align-items:center;gap:10px;padding:10px 12px;border:1px solid #3f5260;border-radius:8px;background:#20252c}
+.pg-me.evil{border-color:#6c414d;background:#292026}
+.pg-me>span:not(.irl-char-icon){flex:1;display:flex;flex-direction:column}
+.pg-me small{color:var(--muted);font-size:11px}
+.pg-me strong{font-size:18px}
+.pg-me em{display:inline-flex;align-items:center;gap:4px;font-style:normal;font-size:12px;color:#e6a3aa}
+.pg-news{display:flex;flex-direction:column;gap:6px;padding:10px 12px;border:1px solid #5d5070;border-radius:8px;background:#221e2a}
+.pg-note p{margin:0;font-size:15px;line-height:1.45}
+.pg-grim{margin:6px 0 0;padding-left:16px;font-size:12px;color:#c9c3d2}
+.pg-nothing{margin:0;padding:12px;border:1px dashed var(--line);border-radius:8px;color:var(--muted);text-align:center}
+.pg-choice{display:flex;flex-direction:column;gap:8px}
+.pg-prompt{margin:0;font-size:15px}
+.pg-prompt span{display:block;margin-top:2px;color:var(--muted);font-size:13px}
+.pg-seats{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:6px}
+.pg-seat{display:flex;align-items:center;gap:6px;min-height:44px;padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:#1a1a20;color:#d4cedb;text-align:left;font-size:14px}
+.pg-seat small{margin-left:auto;color:var(--muted);font-size:10px}
+.pg-seat.dead{color:#8d8796}
+.pg-seat.on{border-color:#9cc4de;background:#1f2b35;color:var(--text);font-weight:600}
+.pg-seat:disabled{opacity:.35}
+.pg-choice .secondary.active{border-color:#9cc4de;color:var(--text)}
+.pg-done{min-height:52px;font-size:16px;margin-top:6px}
+.pg-status{display:flex;flex-wrap:wrap;gap:6px}
+.pg-status span{padding:4px 10px;border:1px solid var(--line);border-radius:999px;font-size:12px;color:#c4bdcc}
+.pg-status span.on{border-color:#6c414d;color:#f0c4ca}
+.pg-box{display:flex;flex-direction:column;gap:10px;padding:12px;border:1px solid #46404f;border-radius:8px;background:#1d1b22}
+.pg-box h3{margin:0;font-size:17px}
+.pg-field{display:flex;flex-direction:column;gap:4px;font-size:13px;color:#c4bdcc}
+.pg-actions{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px}
+.pg-actions button{min-height:46px}
+.pg-circle{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px}
+.pg-circle li{display:flex;align-items:center;gap:6px;padding:5px 8px;border:1px solid var(--line);border-radius:6px;background:#1a1a20}
+.pg-circle li small{color:var(--muted);font-size:11px;text-align:right}
+.pg-circle li.dead .irl-name{color:#8d8796;text-decoration:line-through}
+.pg-log{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:3px;font-size:13px;color:#c9c3d2}
+.pg-log-center{padding:0;list-style:none;font-size:16px;color:var(--text)}
+.pg-end p{margin:0}
+.pg-notes{border:1px solid var(--line);border-radius:6px;padding:10px 12px}
+.pg-notes summary{cursor:pointer;font-size:14px}
+.pg-notes ol{list-style:none;margin:10px 0 0;padding:0;display:flex;flex-direction:column;gap:5px;font-size:13px}
+.pg-notes li small{display:inline-block;min-width:58px;color:var(--muted);font-size:11px}
+.pg-notes li.storyteller{color:#e8c98f}
+.pg-notes li.told{color:#b7d3e6}
+.irl-grim strong svg{margin-left:5px;vertical-align:-1px;color:#8d8796}
